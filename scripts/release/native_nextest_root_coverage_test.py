@@ -106,6 +106,22 @@ class RootCoverageCommandTests(unittest.TestCase):
             "/krr/tmp/quality/standalone-performance-coverage/root.json",
         ])
 
+    def test_contract_owner_includes_executable_integration_sources(self) -> None:
+        repo = Path("/owned")
+        with (patch.object(commands, "standalone_owner_coverage", return_value=True),
+              patch.object(commands, "owner_package_name", return_value="katana-render-contract")):
+            arguments = commands.report_arguments(repo)
+        self.assertEqual(arguments, [
+            "llvm-cov", "report", "--workspace", "--profile", "krr-coverage", "--locked", "--json",
+            "--show-missing-lines", "--ignore-filename-regex", "^$",
+            "--no-default-ignore-filename-regex", "--output-path",
+            "/owned/tmp/quality/standalone-performance-coverage/root.json",
+        ])
+
+        with (patch.object(commands, "standalone_owner_coverage", return_value=True),
+              patch.object(commands, "owner_package_name", return_value="katana-render-support")):
+            self.assertNotIn("--no-default-ignore-filename-regex", commands.report_arguments(repo))
+
 
 class RootCoverageExecutionTests(unittest.TestCase):
     def test_rustc_errors_emit_only_codes_and_tracked_relative_locations(self) -> None:

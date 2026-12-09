@@ -101,8 +101,11 @@ def nextest_arguments(repo: Path, threads: str, parent: str | None) -> list[str]
 
 
 def report_arguments(repo: Path) -> list[str]:
-    return [
+    arguments = [
         "llvm-cov", "report", "--workspace", "--profile", "krr-coverage", "--locked", "--json",
         "--show-missing-lines", "--ignore-filename-regex", root_coverage_ignore_regex(repo),
-        "--output-path", str(repo / REPORT_DIRECTORY / "root.json"),
     ]
+    if standalone_owner_coverage(repo) and owner_package_name(repo) == OWNER_PACKAGES["contract"]:
+        # 公開型を呼び出す既存の統合テストが、宣言だけのパッケージで実行される。
+        arguments.append("--no-default-ignore-filename-regex")
+    return [*arguments, "--output-path", str(repo / REPORT_DIRECTORY / "root.json")]
