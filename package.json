@@ -6,7 +6,8 @@
   "exports": {
     "./browser/*": "./scripts/browser/*.ts",
     "./browser-legacy/*": "./scripts/browser-legacy/*.ts",
-    "./reference-score/*": "./scripts/reference-score/*.ts"
+    "./reference-score/*": "./scripts/reference-score/*.ts",
+    "./shared/cli-options": "./scripts/shared/cli-options.ts"
   },
   "dependencies": {
     "playwright": "1.65.2"
