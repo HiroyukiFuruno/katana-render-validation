@@ -23,6 +23,7 @@ class RootCoverageCommandTests(unittest.TestCase):
         installed = repo / "node_modules/katana-render-validation/scripts/release"
         with patch.object(commands, "__file__", str(installed / "native_nextest_coverage_commands.py")):
             argv = commands.nextest_arguments(repo, "2", None)
+            self.assertEqual(commands.root_coverage_ignore_regex(repo), "^$")
         self.assertEqual(argv[argv.index("--user-config-file") + 1], str(installed / "nextest-local-user.toml"))
 
     def test_installed_runner_requires_the_matching_owner(self) -> None:

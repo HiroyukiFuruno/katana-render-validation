@@ -43,9 +43,13 @@ jobs:
             /crates/kdr-linter/src/bin/mathjax_consumer_facts/macho_noso_tests_private.rs
             /crates/kdr-linter/src/bin/mathjax_consumer_facts/runtime_dispatch_private_ast_tests.rs
             /crates/kdr-linter/src/bin/mathjax_consumer_facts/v8_route_test_support.rs
+            /scripts/build/capacity-reference.json
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: '1.100.1'

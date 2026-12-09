@@ -64,6 +64,25 @@ def _child_environment(repo: Path) -> dict[str, str]:
     return environment
 
 
+def _installed_validation(repo: Path) -> Path | None:
+    package = repo / "node_modules/katana-render-validation"
+    runner = package / "scripts/release" / Path(__file__).name
+    return package if Path(__file__).resolve() == runner else None
+
+
+def _initialize_owner_capacity(repo: Path, package: Path) -> None:
+    tools = package / "scripts/build"
+    sys.path.insert(0, str(tools))
+    try:
+        import cargo_capacity_guard_initialization as initialization
+    finally:
+        sys.path.remove(str(tools))
+    module = initialization.__file__
+    if module is None or Path(module).resolve() != tools / "cargo_capacity_guard_initialization.py":
+        raise ValueError("shared capacity initialization origin differs")
+    initialization.initialize(str(repo), repository_reference=True)
+
+
 def _guarded(repo: Path, mode: str, cargo: list[str], arguments: list[str]) -> list[str]:
     profile = repo / "target/llvm-cov-target/krr-coverage"
     retains_profile = mode == "--coverage-collection-domain" or (
@@ -71,10 +90,12 @@ def _guarded(repo: Path, mode: str, cargo: list[str], arguments: list[str]) -> l
     )
     retain = (["--retain-profile", str(profile)]
               if retains_profile and profile.is_dir() else [])
-    return [
-        sys.executable, str(repo / "scripts/build/cargo_capacity_guard.py"),
-        *retain, mode, "root", "--", *cargo, *arguments,
-    ]
+    package = _installed_validation(repo)
+    if package is None:
+        guard = [str(repo / "scripts/build/cargo_capacity_guard.py")]
+    else:
+        guard = [str(package / "scripts/build/cargo_capacity_guard.py"), "--root", str(repo)]
+    return [sys.executable, *guard, *retain, mode, "root", "--", *cargo, *arguments]
 
 
 def _attempt_directory(repo: Path) -> Path:
@@ -237,6 +258,8 @@ def _read_retry_checkpoint(
 
 
 def run_root(repo: Path) -> int:
+    if (package := _installed_validation(repo)) is not None:
+        _initialize_owner_capacity(repo, package)
     local._ensure_report_directory(repo)
     with _root_lock(repo / REPORT_DIRECTORY / "root-nextest-producer.lock"):
         identity_sha, cacheable = _begin(repo)
@@ -271,8 +294,7 @@ def main() -> int:
         if repo != script.parents[2]:
             packages = {"html": "katana-render-html", "mermaid": "katana-render-mermaid",
                         "plantuml": "katana-render-plantuml", "svg": "katana-svg-engine"}
-            installed = repo / "node_modules/katana-render-validation/scripts/release" / script.name
-            if args.owner is None or installed != script:
+            if args.owner is None or _installed_validation(repo) is None:
                 parser.error("--repo and --owner must identify the checkout using this installed validation package")
             manifest = tomllib.loads((repo / "Cargo.toml").read_text(encoding="utf8"))
             package = manifest.get("package")

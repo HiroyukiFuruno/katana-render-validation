@@ -1262,7 +1262,7 @@ def _coverage_nextest_collection_selection(root: Path, target: Path, command: li
                                            environment: Mapping[str, str]) -> tuple[str, Path]:
     selected = target / "llvm-cov-target"
     output = root / "tmp/quality/standalone-performance-coverage/root.json"
-    config = root / "scripts/release/nextest-local-user.toml"
+    config = _root_coverage_commands().nextest_user_config(root)
     words = _unwrap_cargo(command)
     if "--no-report" in words:
         return _coverage_nextest_retry_selection(root, target, words, environment)
@@ -1283,7 +1283,7 @@ def _coverage_nextest_collection_selection(root: Path, target: Path, command: li
 def _coverage_nextest_retry_selection(root: Path, target: Path, words: list[str],
                                       environment: Mapping[str, str]) -> tuple[str, Path]:
     selected = target / "llvm-cov-target"
-    config = root / "scripts/release/nextest-local-user.toml"
+    config = _root_coverage_commands().nextest_user_config(root)
     expected = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-targets", "--all-features",
                 "--locked", "--cargo-profile", "krr-coverage", "--no-report",
                 "--no-fail-fast", "--retries", "0", "--user-config-file", str(config)]
@@ -1306,8 +1306,10 @@ class _RootCoverageCommands(Protocol):
 
     def clean_arguments(self) -> list[str]: ...
     def nextest_arguments(self, repo: Path, threads: str, parent: str | None) -> list[str]: ...
+    def nextest_user_config(self, repo: Path) -> Path: ...
     def report_arguments(self, repo: Path) -> list[str]: ...
     def root_coverage_ignore_regex(self, repo: Path) -> str: ...
+    def standalone_owner_coverage(self, repo: Path) -> bool: ...
 
 
 def _root_coverage_commands() -> _RootCoverageCommands:
@@ -1366,7 +1368,8 @@ def _coverage_report_selection(root: Path, target: Path, words: list[str],
     expected = ["cargo", *commands.report_arguments(root)]
     if words != expected:
         raise RuntimeError("root coverage report differs from its fixed report contract")
-    _validate_root_test_only_scope(root, commands.ROOT_TEST_ONLY_SHA256)
+    if not commands.standalone_owner_coverage(root):
+        _validate_root_test_only_scope(root, commands.ROOT_TEST_ONLY_SHA256)
     _validate_coverage_environment(root, target, selected, environment, root / "Cargo.toml")
     return "report", selected
 

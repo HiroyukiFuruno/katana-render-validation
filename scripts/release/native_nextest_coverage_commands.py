@@ -23,7 +23,15 @@ ROOT_TEST_ONLY_SHA256 = {
 }
 
 
+def standalone_owner_coverage(repo: Path) -> bool:
+    installed = repo / "node_modules/katana-render-validation/scripts/release" / Path(__file__).name
+    return Path(__file__).resolve() == installed
+
+
 def root_coverage_ignore_regex(repo: Path) -> str:
+    if standalone_owner_coverage(repo):
+        return "^$"
+
     def escaped_path(path: Path) -> str:
         parts = path.parts
         if path.anchor:
@@ -44,10 +52,8 @@ def clean_arguments() -> list[str]:
 
 
 def nextest_user_config(repo: Path) -> Path:
-    installed = repo / "node_modules/katana-render-validation/scripts/release/nextest-local-user.toml"
-    shared = Path(__file__).resolve().with_name("nextest-local-user.toml")
-    if shared == installed:
-        return shared
+    if standalone_owner_coverage(repo):
+        return Path(__file__).resolve().with_name("nextest-local-user.toml")
     return repo / "scripts/release/nextest-local-user.toml"
 
 
