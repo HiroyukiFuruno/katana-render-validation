@@ -23,14 +23,26 @@
     "./native-build/rust-facts-host": "./scripts/native-build/rust-facts-host.ts",
     "./reference-score/*": "./scripts/reference-score/*.ts",
     "./runtime-module-syntax": "./scripts/runtime-module-syntax/runtime_module_syntax.ts",
-    "./shared/cli-options": "./scripts/shared/cli-options.ts"
+    "./shared/cli-options": "./scripts/shared/cli-options.ts",
+    "./runtime-unused/biome": "./scripts/runtime-bundles/runtime-unused-biome.ts",
+    "./runtime-unused/context": "./scripts/runtime-bundles/runtime-unused-context.ts",
+    "./runtime-unused/fragment-transform": "./scripts/runtime-bundles/runtime-fragment-transform.ts",
+    "./runtime-unused/import-scan": "./scripts/runtime-bundles/runtime-unused-import-scan.ts",
+    "./runtime-unused/origin": "./scripts/runtime-bundles/runtime-unused-origin.ts",
+    "./runtime-unused/source-map": "./scripts/runtime-bundles/runtime-unused-source-map.ts",
+    "./runtime-unused/source-provenance": "./scripts/runtime-bundles/runtime-source-provenance.ts"
   },
   "dependencies": {
     "@swc/core": "1.16.30",
     "acorn": "8.19.0",
     "acorn-loose": "8.5.2",
     "acorn-walk": "8.3.5",
+    "magic-string": "1.4.5",
     "playwright": "1.65.2",
+    "source-map-js": "1.3.0",
     "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10"
   }
 }
