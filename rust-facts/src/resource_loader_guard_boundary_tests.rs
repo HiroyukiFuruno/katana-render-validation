@@ -37,7 +37,7 @@ fn loader_rejects_missing_or_conditional_file_branch() -> Result<(), Box<dyn std
             "if bundled.is_some() { () }",
             "if bundled.is_some() { () } else if another { () } else { () }",
         ],
-        require_load_branches,
+        |branch| require_load_branches(branch, "Self::read_bundled", &["kind"]),
         "resource-loader:source",
     )?;
     Ok(())
@@ -53,11 +53,11 @@ fn bundled_branch_requires_typed_helper_and_error_propagation()
             "{ ResourceSource::Static(Self::read_bundled(kind)) }",
             "{ ResourceSource::Static(Self::read_bundled(kind)?, other) }",
         ],
-        require_static_branch,
+        |block| require_static_branch(block, "Self::read_bundled", &["kind"]),
         "resource-loader:source",
     )?;
     let valid = syn::parse_str("{ ResourceSource::Static(Self::read_bundled(kind)?) }")?;
-    assert!(require_static_branch(&valid).is_ok());
+    assert!(require_static_branch(&valid, "Self::read_bundled", &["kind"]).is_ok());
     Ok(())
 }
 
