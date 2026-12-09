@@ -192,6 +192,8 @@ def _cargo_clean_roots(command_arguments: list[str], root: Path) -> tuple[Path, 
     build = build.resolve()
     if build == target_base:
         build = target
+    elif _is_dev_profile_clean(words[command_index + 1:]) and not (build / "debug").is_symlink():
+        build /= "debug"
     return target, build
 
 

@@ -387,6 +387,31 @@ while True:
             self.assertFalse(marker.exists())
             self.assertEqual(reserved.read_text(encoding="utf-8"), "binary")
 
+    def test_dev_clean_checks_debug_inside_a_separate_build_directory(self) -> None:
+        cases = (
+            ("debug/binary", False, 1),
+            ("llvm-cov-target/debug/binary", False, 0),
+            ("llvm-cov-target/debug/binary", True, 1),
+        )
+        for relative, symlink_debug, expected in cases:
+            with self.subTest(relative=relative, symlink_debug=symlink_debug), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                build = root / "separate-build"
+                reserved = build / relative
+                reserved.parent.mkdir(parents=True)
+                reserved.write_text("binary", encoding="utf-8")
+                if symlink_debug:
+                    (build / "debug").symlink_to(reserved.parent, target_is_directory=True)
+                marker = root / "child-ran"
+                rtk = self._fake_rtk(root, marker)
+                status = self._run_clean_with_refs(
+                    root, [str(rtk), "proxy"], ["--profile", "dev"], root / "producer/lock",
+                    [reserved], str(rtk.parent), build,
+                )
+                self.assertEqual(status, expected)
+                self.assertEqual(marker.exists(), expected == 0)
+                self.assertEqual(reserved.read_text(encoding="utf-8"), "binary")
+
     def test_profile_dev_exact_selectors_narrow_only_the_debug_directory(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
