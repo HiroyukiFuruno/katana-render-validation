@@ -6,6 +6,7 @@
   "exports": {
     "./browser/*": "./scripts/browser/*.ts",
     "./browser-legacy/*": "./scripts/browser-legacy/*.ts",
+    "./native-build/file-records": "./scripts/native-build/file-records.ts",
     "./reference-score/*": "./scripts/reference-score/*.ts",
     "./shared/cli-options": "./scripts/shared/cli-options.ts"
   },
