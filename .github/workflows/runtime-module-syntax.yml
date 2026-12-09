@@ -23,9 +23,6 @@ jobs:
             platform: Linux x64
           - os: macos-latest
             platform: macOS arm64
-    defaults:
-      run:
-        working-directory: scripts/runtime-module-syntax
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,4 +31,4 @@ jobs:
         with:
           bun-version: '1.4.5'
       - run: bun install --frozen-lockfile
-      - run: bun test --path-ignore-patterns 'tmp/**' ./runtime_module_syntax_test.ts
+      - run: bun test --path-ignore-patterns 'tmp/**' ./scripts/runtime-module-syntax/runtime_module_syntax_test.ts
