@@ -15,6 +15,7 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
+from coverage_cargo_subcommand import inspect_cargo_subcommand
 import native_coverage_result as coverage_result
 
 
@@ -103,7 +104,10 @@ def _safe_text(value: str, label: str) -> str:
 
 
 def _version(argv: list[str], label: str, *, cwd: Path | None = None) -> str:
-    output = _run(argv, cwd=cwd)
+    return _version_summary(_run(argv, cwd=cwd), label)
+
+
+def _version_summary(output: str, label: str) -> str:
     match = VERSION_RE.search(output)
     if match is None:
         raise LinuxCoverageContextError(f"{label} version could not be identified")
@@ -168,8 +172,6 @@ def _record_tools(records: dict[str, str], rustup_llvm_cov: Path,
     commands = {
         "rustc": (["rustc", "--version"], "rustc"),
         "cargo": (["cargo", "--version"], "cargo"),
-        "cargoLlvmCov": (["cargo", "llvm-cov", "--version"], "cargo-llvm-cov"),
-        "cargoNextest": (["cargo", "nextest", "--version"], "cargo-nextest"),
         "java": (["java", "-version"], "java"),
         "bun": (["bun", "--version"], "bun"),
         "node": (["node", "--version"], "node"),
@@ -180,6 +182,14 @@ def _record_tools(records: dict[str, str], rustup_llvm_cov: Path,
         path = _command_path(executable, cwd=cwd)
         _file_digest(path, records, f"tool:{key}")
         tools[key] = _version(argv, key) if cwd is None else _version(argv, key, cwd=cwd)
+    repo = Path.cwd() if cwd is None else cwd
+    for key, name in (("cargoLlvmCov", "llvm-cov"), ("cargoNextest", "nextest")):
+        try:
+            path, output = inspect_cargo_subcommand(name, repo, timeout=30)
+        except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+            raise LinuxCoverageContextError("a required cargo subcommand identity command failed") from error
+        _file_digest(path, records, f"tool:{key}")
+        tools[key] = _version_summary((output.stdout + output.stderr).strip(), key)
     tools["llvm"] = (
         _record_llvm_version(records, rustup_llvm_cov)
         if cwd is None else _record_llvm_version(records, rustup_llvm_cov, cwd=cwd)
@@ -253,7 +263,7 @@ def _record_runtime_configs(repo: Path, records: dict[str, str], env: Mapping[st
     _record_tree(Path("/usr/share/fontconfig"), records, "fontconfig/share")
     _record_tree(Path.home() / ".fonts.conf", records, "fontconfig/home-fonts.conf")
     _record_tree(Path.home() / ".config" / "fontconfig", records, "fontconfig/home")
-    _record_fontconfig_closure(records)
+    _record_fontconfig_closure(records, cwd=repo)
 
 
 def _record_fontconfig_closure(records: dict[str, str], *, cwd: Path | None = None) -> None:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 import os
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -114,6 +115,20 @@ class LinuxCoverageContextTests(unittest.TestCase):
             ):
                 linux_context._fontconfig_config_paths(malformed)
 
+    def test_runtime_configs_bind_fontconfig_probe_to_repository_cwd(self) -> None:
+        with TemporaryDirectory() as temporary:
+            repo = Path(temporary) / "repo"
+            repo.mkdir()
+            records: dict[str, str] = {}
+            with (
+                patch.object(linux_context, "_record_tree"),
+                patch.object(linux_context, "_record_fontconfig_closure") as closure,
+            ):
+                linux_context._record_runtime_configs(
+                    repo, records, {"JAVA_HOME": str(repo / "java")}
+                )
+            closure.assert_called_once_with(records, cwd=repo)
+
     def test_selected_rustup_llvm_version_uses_pinned_sysroot_path(self) -> None:
         with TemporaryDirectory() as temporary:
             llvm_cov = Path(temporary) / "llvm-cov"
@@ -134,12 +149,15 @@ class LinuxCoverageContextTests(unittest.TestCase):
                 linux_context, "_file_digest"
             ) as record_digest, patch.object(
                 linux_context, "_version", side_effect=lambda argv, label: f"{label} 1.0"
-            ) as record_version, patch.object(
+            ), patch.object(
                 linux_context, "_record_llvm_version", return_value="llvm 1.0"
-            ):
+            ), patch.object(
+                linux_context, "inspect_cargo_subcommand",
+                return_value=(tool, subprocess.CompletedProcess([], 0, "version 1.0", "")),
+            ) as inspect:
                 tools = linux_context._record_tools(records, tool)
             self.assertEqual(tools["cargoNextest"], "cargoNextest 1.0")
-            record_version.assert_any_call(["cargo", "nextest", "--version"], "cargoNextest")
+            inspect.assert_any_call("nextest", Path.cwd(), timeout=30)
             record_digest.assert_any_call(tool, records, "tool:cargoNextest")
 
     def test_record_tree_follows_directory_symlinks_and_rejects_cycles(self) -> None:

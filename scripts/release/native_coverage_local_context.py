@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import cast
+from coverage_cargo_subcommand import inspect_cargo_subcommand
 from native_coverage_dependency_tree import (
     LocalCoverageContextError as LocalCoverageContextError,
     _file_identity as _file_identity,
@@ -95,7 +96,10 @@ def _path_id(path: Path) -> str:
 
 
 def _tool_version(argv: list[str], label: str, *, cwd: Path | None = None) -> str:
-    output = _run(argv, cwd=cwd)
+    return _version_summary(_run(argv, cwd=cwd))
+
+
+def _version_summary(output: str) -> str:
     first = next((" ".join(line.split()) for line in output.splitlines() if line.strip()), "")
     if not first or len(first) > 120 or any(ord(char) < 32 for char in first):
         raise LocalCoverageContextError("tool_version_unavailable")
@@ -149,6 +153,16 @@ def _record_command(name: str, version_argv: list[str], records: dict[str, dict[
     _record_file(path, records, f"tool:{role}:{_path_id(path)}")
     _record_macho_closure(path, records, role, cwd=cwd)
     return _tool_version(version_argv, role, cwd=cwd)
+
+
+def _record_cargo_subcommand(name: str, repo: Path, records: dict[str, dict[str, object]], role: str) -> str:
+    try:
+        path, version = inspect_cargo_subcommand(name, repo, timeout=45)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        raise LocalCoverageContextError("required_identity_command_failed") from error
+    _record_file(path, records, f"tool:{role}:{_path_id(path)}")
+    _record_macho_closure(path, records, role, cwd=repo)
+    return _version_summary(version.stdout.strip() or version.stderr.strip())
 
 
 def _macho_rpaths(binary: Path, *, cwd: Path | None) -> list[str]:
@@ -596,8 +610,8 @@ def _collect_tool_stage(repo: Path, env: Mapping[str, str]) -> tuple[dict[str, s
     tools: dict[str, str] = {}
     tools["rustc"] = _record_command("rustc", ["rustc", "--version"], records, "rustc", cwd=repo)
     tools["cargo"] = _record_command("cargo", ["cargo", "--version"], records, "cargo", cwd=repo)
-    tools["cargoLlvmCov"] = _record_command("cargo-llvm-cov", ["cargo", "llvm-cov", "--version"], records, "cargoLlvmCov", cwd=repo)
-    tools["cargoNextest"] = _record_command("cargo-nextest", ["cargo", "nextest", "--version"], records, "cargoNextest", cwd=repo)
+    tools["cargoLlvmCov"] = _record_cargo_subcommand("llvm-cov", repo, records, "cargoLlvmCov")
+    tools["cargoNextest"] = _record_cargo_subcommand("nextest", repo, records, "cargoNextest")
     tools["llvm"] = ""
     tools["java"] = _record_command("java", ["java", "-version"], records, "java", cwd=repo)
     tools["bun"] = _record_command("bun", ["bun", "--version"], records, "bun", cwd=repo)
