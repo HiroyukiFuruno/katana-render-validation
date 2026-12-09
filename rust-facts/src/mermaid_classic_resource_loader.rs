@@ -1,13 +1,77 @@
 use super::super::bundle::ResourceReader;
 use super::super::consumer::require_direct_call;
-use super::super::source::Source;
-use syn::Expr;
+use super::super::source::{Source, call, free_function, ident, local, method, path_name};
+use syn::{Expr, Pat, Stmt};
 
 const ERROR: &str = "mermaid-resource-route";
 pub(super) fn inspect(source: &Source) -> Result<(), String> {
     let read =
         super::super::call_binding::ResourceLoaderGuard::require_resource_loader(&source.ast)?;
     inspect_read(read)?;
+    inspect_decode(source)
+}
+
+pub(super) fn inspect_split(loader: &Source, adapter: &Source) -> Result<(), String> {
+    super::super::call_binding::ResourceLoaderGuard::require_split_resource_loader(&loader.ast)?;
+    inspect_decode(loader)?;
+    let load = method(&adapter.ast, "RuntimeResourceLoader", "load")?;
+    super::scripts::parameters(&load.sig, &["path", "bundled"])?;
+    let [Stmt::Expr(delegate, None)] = load.block.stmts.as_slice() else {
+        return Err(format!("{ERROR}:split-loader"));
+    };
+    let delegate = call(delegate).ok_or_else(|| format!("{ERROR}:split-loader"))?;
+    let (Some(path), Some(Expr::MethodCall(map))) = (delegate.args.first(), delegate.args.get(1))
+    else {
+        return Err(format!("{ERROR}:split-loader"));
+    };
+    let Some(Expr::Closure(callback)) = map.args.first() else {
+        return Err(format!("{ERROR}:split-loader"));
+    };
+    let Expr::Block(body) = callback.body.as_ref() else {
+        return Err(format!("{ERROR}:split-loader"));
+    };
+    if !ident(
+        &delegate.func,
+        "katana_render_support::runtime_resource_loader::RuntimeResourceLoader::load",
+    ) || delegate.args.len() != 2
+        || !ident(path, "path")
+        || map.method != "map"
+        || map.args.len() != 1
+        || !ident(&map.receiver, "bundled")
+        || callback.capture.is_some()
+        || callback.inputs.len() != 1
+        || !matches!(callback.inputs.first(), Some(Pat::Wild(_)))
+        || !matches!(body.block.stmts.as_slice(), [Stmt::Expr(Expr::Cast(value), None)]
+            if ident(&value.expr, "read_mermaid_bundled") && matches!(value.ty.as_ref(), syn::Type::Path(ty)
+                if ty.qself.is_none() && path_name(&ty.path) == "katana_render_support::runtime_resource_loader::BundledScript"))
+    {
+        return Err(format!("{ERROR}:split-loader"));
+    }
+    inspect_split_bundled(adapter)
+}
+
+fn inspect_split_bundled(adapter: &Source) -> Result<(), String> {
+    let bundled = free_function(&adapter.ast, "read_mermaid_bundled")?;
+    super::scripts::parameters(&bundled.sig, &[])?;
+    let bytes = local(&bundled.block, 0, "bytes")?;
+    if bundled.block.stmts.len() != 2
+        || !matches!(bytes, Expr::Try(value) if matches!(value.expr.as_ref(), Expr::MethodCall(map)
+            if map.method == "map_err" && map.args.len() == 1 && ident(&map.args[0], "std::io::Error::other")
+                && matches!(map.receiver.as_ref(), Expr::MethodCall(bytes)
+                    if bytes.method == "bytes" && bytes.args.is_empty()
+                        && super::super::syntax::call_expr_path(&bytes.receiver, "RuntimeAsset::mermaid", &[]))))
+    {
+        return Err(format!("{ERROR}:split-bundled"));
+    }
+    require_direct_call(
+        super::tail(&bundled.block)?,
+        "katana_render_support::runtime_resource_loader::RuntimeResourceLoader::bundled_script_text",
+        &["bytes"],
+        ERROR,
+    )
+}
+
+fn inspect_decode(source: &Source) -> Result<(), String> {
     let decode =
         super::super::source::method(&source.ast, "RuntimeResourceLoader", "bundled_script_text")?;
     super::scripts::parameters(&decode.sig, &["source"])?;

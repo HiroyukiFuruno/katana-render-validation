@@ -12,12 +12,19 @@ pub struct ProfilePath {
 #[derive(Debug, Clone)]
 pub struct RustFactsOwnerProfile {
     pub package_name: String,
+    pub source_layout: SourceLayout,
     pub manifest_path: PathBuf,
     pub rust_inputs: Vec<ProfilePath>,
     pub opaque_inputs: Vec<ProfilePath>,
     pub cargo_lock: PathBuf,
     pub workspace_manifest: PathBuf,
     pub linter_manifest: PathBuf,
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum SourceLayout {
+    Baseline,
+    Split,
 }
 
 thread_local! {
@@ -33,6 +40,7 @@ pub fn install(profile: RustFactsOwnerProfile) -> Result<(), String> {
 pub fn install_fixture(logical_inputs: &[&str]) -> Result<(), String> {
     let profile = RustFactsOwnerProfile {
         package_name: "fixture".into(),
+        source_layout: SourceLayout::Baseline,
         manifest_path: PathBuf::from(logical_inputs.first().copied().unwrap_or("Cargo.toml")),
         rust_inputs: logical_inputs
             .iter()

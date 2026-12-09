@@ -46,6 +46,45 @@ pub(super) fn inspect_compiler_helper(
     sources: &BTreeMap<&str, Source>,
     facts: &mut Vec<Value>,
 ) -> Result<(), String> {
+    let source = &sources[RUST_INPUTS[DIAGRAM_JS_RUNTIME_INPUT_INDEX]];
+    require_compiler_import(&source.ast)?;
+    inspect_origin_helpers(sources, facts)
+}
+
+pub(super) fn inspect_split_compiler_helper(
+    sources: &BTreeMap<&str, Source>,
+    execution: &Source,
+    facts: &mut Vec<Value>,
+) -> Result<(), String> {
+    let imports = execution.ast.items.iter().filter_map(|item| {
+        let syn::Item::Use(item) = item else {
+            return None;
+        };
+        let syn::UseTree::Path(root) = &item.tree else {
+            return None;
+        };
+        if root.ident != "crate" {
+            return None;
+        }
+        let syn::UseTree::Group(group) = root.tree.as_ref() else {
+            return None;
+        };
+        Some(&group.items)
+    });
+    let count = imports.flatten().filter(|tree| {
+        matches!(tree, syn::UseTree::Path(module) if module.ident == "v8_script"
+            && matches!(module.tree.as_ref(), syn::UseTree::Name(name) if name.ident == "ScriptCompiler"))
+    }).count();
+    if count != 1 {
+        return Err("v8-script-origin-helper:shared-runtime-import".into());
+    }
+    inspect_origin_helpers(sources, facts)
+}
+
+fn inspect_origin_helpers(
+    sources: &BTreeMap<&str, Source>,
+    facts: &mut Vec<Value>,
+) -> Result<(), String> {
     let helper_path = RUST_INPUTS[V8_SCRIPT_INPUT_INDEX];
     let registration_path = RUST_INPUTS[LIBRARY_MODULE_INPUT_INDEX];
     let helper = super::source::method(
@@ -55,7 +94,6 @@ pub(super) fn inspect_compiler_helper(
     )?;
     validate_origin_helper(helper)?;
     let module = private_module(&sources[registration_path].ast)?;
-    require_compiler_import(&sources[RUST_INPUTS[DIAGRAM_JS_RUNTIME_INPUT_INDEX]].ast)?;
     record_fact(facts, "v8-script-origin-helper", helper_path, helper.span());
     record_fact(
         facts,

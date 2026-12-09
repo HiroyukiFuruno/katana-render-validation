@@ -11,9 +11,10 @@ const RESOURCE_BINDING_INDEX: usize = 3;
 const RESULT_BINDING_INDEX: usize = 4;
 const RENDER_ENTRY_STATEMENTS: usize = 3;
 const OUTPUT_FACTORY_ARGUMENTS: usize = 3;
+const SPLIT_OUTPUT_FACTORY_ARGUMENTS: usize = 5;
 
-pub(super) fn inspect(source: &Source) -> Result<(), String> {
-    inspect_entry(source)?;
+pub(super) fn inspect(source: &Source, split: bool) -> Result<(), String> {
+    inspect_entry(source, split)?;
     let render = method(&source.ast, "MermaidRenderer", "render_block")?;
     let block = &render.block;
     if block.stmts.len() != RENDER_BLOCK_STATEMENTS {
@@ -38,7 +39,7 @@ pub(super) fn inspect(source: &Source) -> Result<(), String> {
     inspect_reader(source)
 }
 
-fn inspect_entry(source: &Source) -> Result<(), String> {
+fn inspect_entry(source: &Source, split: bool) -> Result<(), String> {
     let render = trait_method(&source.ast, "Renderer", "MermaidRenderer", "render")?;
     if render.block.stmts.len() != RENDER_ENTRY_STATEMENTS {
         return Err(format!("{ERROR}:entry"));
@@ -56,10 +57,10 @@ fn inspect_entry(source: &Source) -> Result<(), String> {
     {
         return Err(format!("{ERROR}:entry"));
     }
-    inspect_entry_output(super::tail(&render.block)?)
+    inspect_entry_output_for_layout(super::tail(&render.block)?, split)
 }
 
-fn inspect_entry_output(expression: &Expr) -> Result<(), String> {
+fn inspect_entry_output_for_layout(expression: &Expr, split: bool) -> Result<(), String> {
     let Expr::MethodCall(map) = expression else {
         return Err(format!("{ERROR}:entry"));
     };
@@ -69,16 +70,32 @@ fn inspect_entry_output(expression: &Expr) -> Result<(), String> {
     let Some(factory) = call(&map.receiver) else {
         return Err(format!("{ERROR}:entry"));
     };
+    let (argument_count, descriptor) = if split {
+        (SPLIT_OUTPUT_FACTORY_ARGUMENTS, "runtime::mermaid")
+    } else {
+        (OUTPUT_FACTORY_ARGUMENTS, "RuntimeDescriptor::mermaid")
+    };
     if !ident(&factory.func, "RenderOutputFactory::from_diagram_result")
-        || factory.args.len() != OUTPUT_FACTORY_ARGUMENTS
+        || factory.args.len() != argument_count
         || !ident(&factory.args[0], "input")
         || !ident(&factory.args[1], "result")
         || !matches!(&factory.args[2], Expr::Call(value)
-            if ident(&value.func, "RuntimeDescriptor::mermaid") && value.args.is_empty())
+            if ident(&value.func, descriptor) && value.args.is_empty())
+        || (split && !split_output_inputs(&factory.args[3], &factory.args[4]))
     {
         return Err(format!("{ERROR}:entry"));
     }
     inspect_entry_binding(&map.args[0])
+}
+
+fn split_output_inputs(version: &Expr, checksum: &Expr) -> bool {
+    use super::super::source::path_name;
+
+    matches!(version, Expr::Macro(value) if path_name(&value.mac.path) == "env"
+        && value.mac.parse_body::<syn::LitStr>().is_ok_and(|key| key.value() == "CARGO_PKG_VERSION"))
+        && matches!(checksum, Expr::Macro(value) if path_name(&value.mac.path) == "include_str"
+            && value.mac.parse_body::<syn::LitStr>().is_ok_and(|input| input.value() ==
+                "../../markdown/diagram_runtime/generated/runtime-bundles.sha256"))
 }
 
 fn inspect_entry_binding(expression: &Expr) -> Result<(), String> {

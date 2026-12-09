@@ -51,6 +51,7 @@ use source::{OPAQUE_INPUTS, RUST_INPUTS};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::env;
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -200,47 +201,58 @@ fn static_report(
 /// # Errors
 /// Returns an error when the profile, source, or analyzed facts are invalid.
 pub fn run_cli(build_inputs: BuildInputs) -> Result<(), String> {
+    let mut args = env::args_os().skip(1).collect::<Vec<_>>();
+    let profile = args.pop().ok_or(CLI_USAGE)?;
+    let bytes = fs::read(profile).map_err(|error| format!("owner-profile-read:{error}"))?;
+    run_cli_arguments(build_inputs, &args, &bytes)
+}
+
+/// Runs the analyzer with the profile embedded in the owner binary.
+///
+/// # Errors
+/// Returns an error when the profile, source, or analyzed facts are invalid.
+pub fn run_cli_with_embedded_profile(
+    build_inputs: BuildInputs,
+    profile: &str,
+) -> Result<(), String> {
+    let args = env::args_os().skip(1).collect::<Vec<_>>();
+    run_cli_arguments(build_inputs, &args, profile.as_bytes())
+}
+
+const CLI_USAGE: &str = "usage: mathjax_consumer_facts [mode] <source> <owner-profile.json>";
+
+fn run_cli_arguments(
+    build_inputs: BuildInputs,
+    args: &[OsString],
+    profile: &[u8],
+) -> Result<(), String> {
     if CLI_BUILD_INPUTS.with(|current| current.borrow().is_some()) {
         return Err("a Rust facts invocation is already active".into());
     }
+    install_profile(profile)?;
     CLI_BUILD_INPUTS.with(|current| current.borrow_mut().replace(build_inputs));
-    let result = run();
+    let result = run(args);
     CLI_BUILD_INPUTS.with(|current| current.borrow_mut().take());
     result
 }
 
-fn run() -> Result<(), String> {
-    let args = env::args_os().skip(1).collect::<Vec<_>>();
-    if let [mode, root, profile_path] = args.as_slice()
-        && mode == "--mermaid-classic-scripts"
-    {
-        install_profile(&PathBuf::from(profile_path))?;
-        return mermaid_classic_scripts::run(&PathBuf::from(root));
+fn run(args: &[OsString]) -> Result<(), String> {
+    match args {
+        [mode, root] if mode == "--mermaid-classic-scripts" => {
+            mermaid_classic_scripts::run(Path::new(root))
+        }
+        [mode, root] if mode == "--native-width-hash" => native_width_hash::run(Path::new(root)),
+        [mode, manifest] if mode == "--macho-noso" => {
+            macho_noso::MachoNoso::run(Path::new(manifest))
+        }
+        [root] => print_report(Path::new(root)),
+        _ => Err(CLI_USAGE.into()),
     }
-    if let [mode, root, profile_path] = args.as_slice()
-        && mode == "--native-width-hash"
-    {
-        install_profile(&PathBuf::from(profile_path))?;
-        return native_width_hash::run(&PathBuf::from(root));
-    }
-    if let [mode, manifest, profile_path] = args.as_slice()
-        && mode == "--macho-noso"
-    {
-        install_profile(&PathBuf::from(profile_path))?;
-        return macho_noso::MachoNoso::run(&PathBuf::from(manifest));
-    }
-    let [root, profile_path] = args.as_slice() else {
-        return Err("usage: mathjax_consumer_facts <repo-root> <owner-profile.json>".into());
-    };
-    install_profile(&PathBuf::from(profile_path))?;
-    let root = PathBuf::from(root);
-    print_report(&root)
 }
 
-fn install_profile(path: &Path) -> Result<(), String> {
-    let bytes = fs::read(path).map_err(|error| format!("owner-profile-read:{error}"))?;
+fn install_profile(bytes: &[u8]) -> Result<(), String> {
     let value: serde_json::Value =
-        serde_json::from_slice(&bytes).map_err(|error| format!("owner-profile-json:{error}"))?;
+        serde_json::from_slice(bytes).map_err(|error| format!("owner-profile-json:{error}"))?;
     let object = value
         .as_object()
         .ok_or_else(|| "owner-profile-object-required".to_string())?;
@@ -288,8 +300,14 @@ fn install_profile(path: &Path) -> Result<(), String> {
         .and_then(serde_json::Value::as_str)
         .ok_or_else(|| "owner-profile-field:packageName".to_string())?
         .to_string();
+    let source_layout = match object.get("sourceLayout") {
+        None => profile::SourceLayout::Baseline,
+        Some(layout) if layout.as_str() == Some("split") => profile::SourceLayout::Split,
+        Some(_) => return Err("owner-profile-field:sourceLayout".into()),
+    };
     profile::install(profile::RustFactsOwnerProfile {
         package_name,
+        source_layout,
         manifest_path: text("manifestPath")?,
         rust_inputs: paths("rustInputs")?,
         opaque_inputs: paths("opaqueInputs")?,

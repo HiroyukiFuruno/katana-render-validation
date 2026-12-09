@@ -23,6 +23,12 @@ impl ResourceLoaderGuard {
         accessors::require_loaded_accessors(file)?;
         super::super::bundle::ResourceReader::require_resource_read(file)
     }
+
+    pub(crate) fn require_split_resource_loader(file: &syn::File) -> Result<(), String> {
+        require_external_reader(file)?;
+        require_load_with_bundled(file, "read_bundled", "read_bundled", &[])?;
+        accessors::require_loaded_accessors(file)
+    }
 }
 
 fn method_call(expression: &Expr) -> Option<&syn::ExprMethodCall> {
@@ -64,6 +70,15 @@ fn clones_loaded_text(expression: &Expr) -> bool {
 }
 
 fn require_load(file: &syn::File) -> Result<(), String> {
+    require_load_with_bundled(file, "kind", "Self::read_bundled", &["kind"])
+}
+
+fn require_load_with_bundled(
+    file: &syn::File,
+    binding: &str,
+    bundled_call: &str,
+    bundled_args: &[&str],
+) -> Result<(), String> {
     let load = method(file, "RuntimeResourceLoader", "load")?;
     if load.block.stmts.len() != LOAD_STATEMENTS {
         return Err("resource-loader:load-body".into());
@@ -77,12 +92,12 @@ fn require_load(file: &syn::File) -> Result<(), String> {
                 if super::super::source::path_name(&pattern.path) == "Some"
                     && pattern.elems.len() == 1
                     && matches!(&pattern.elems[0], syn::Pat::Ident(name)
-                        if name.ident == "kind" && name.by_ref.is_none()
+                        if name.ident == binding && name.by_ref.is_none()
                             && name.mutability.is_none() && name.subpat.is_none())))
     {
         return Err("resource-loader:source".into());
     }
-    require_load_branches(branch)?;
+    require_load_branches(branch, bundled_call, bundled_args)?;
     require_load_result(tail(&load.block)?)
 }
 
@@ -103,7 +118,11 @@ fn require_load_result(expression: &Expr) -> Result<(), String> {
     Ok(())
 }
 
-fn require_load_branches(branch: &syn::ExprIf) -> Result<(), String> {
+fn require_load_branches(
+    branch: &syn::ExprIf,
+    bundled_call: &str,
+    bundled_args: &[&str],
+) -> Result<(), String> {
     let Some((_, alternative)) = &branch.else_branch else {
         return Err("resource-loader:source".into());
     };
@@ -124,17 +143,21 @@ fn require_load_branches(branch: &syn::ExprIf) -> Result<(), String> {
     {
         return Err("resource-loader:source".into());
     }
-    require_static_branch(&branch.then_branch)
+    require_static_branch(&branch.then_branch, bundled_call, bundled_args)
 }
 
-fn require_static_branch(block: &Block) -> Result<(), String> {
+fn require_static_branch(
+    block: &Block,
+    bundled_call: &str,
+    bundled_args: &[&str],
+) -> Result<(), String> {
     let [Stmt::Expr(Expr::Call(source), None)] = block.stmts.as_slice() else {
         return Err("resource-loader:source".into());
     };
     if !ident(&source.func, "ResourceSource::Static")
         || source.args.len() != 1
         || !matches!(&source.args[0], Expr::Try(value)
-            if super::super::syntax::call_expr_path(&value.expr, "Self::read_bundled", &["kind"]))
+            if super::super::syntax::call_expr_path(&value.expr, bundled_call, bundled_args))
     {
         return Err("resource-loader:source".into());
     }
