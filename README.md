@@ -1,2 +1,44 @@
 # katana-render-validation
-Reusable validation for KatanA render runtimes
+
+KatanAの描画処理を検証するために、複数repoで使う検査実装を管理します。
+最初の移植対象は、Python標準ライブラリで動く検証時間計測です。
+
+## 開発フロー
+
+保護された `main` をトランクとし、機能単位の短命ブランチからPRを通して取り込みます。
+利用側は、検証済みのトランクcommitを固定して使います。
+
+## 移植元と照合
+
+| 候補内 | 現行KRR | SHA-256 |
+| --- | --- | --- |
+| `scripts/validation-timing/measure.py` | `scripts/validation-timing/measure.py` | `4af10d49e6dff6e84a4b9f7e7a5905c9a79eb09fd340e494b6301fd835d13361` |
+| `scripts/validation-timing/test_measure.py` | `scripts/validation-timing/test_measure.py` | `4f112e600671b21f5eb13cded7faaa18d4d8ad3661b696bd8aa0230b91bdf380` |
+| `docs/validation-timing.md` | `docs/validation-timing.md` | `f6a8e0119d7c9ae754309f88ea78d8dcd78036c96adac76f209462bbe2a7665e` |
+
+依存は Python 標準ライブラリ（`argparse`、`datetime`、`hashlib`、`json`、
+`pathlib`、`platform`、`subprocess`、`tempfile`、`time`、`unittest`等）のみです。
+KRRのCargo、HTML、renderer、registry、native receiptには依存しません。
+
+## 限定入口
+
+候補内で実行する unit test:
+
+```text
+python3 -m unittest discover -s scripts/validation-timing -p test_measure.py --failfast
+```
+
+候補内の一時出力へ保存する自己計測:
+
+```text
+python3 scripts/validation-timing/measure.py \
+  --output .tmp/validation-timing/self-test.json \
+  --check-id validation-timing \
+  --input scripts/validation-timing/measure.py \
+  --input scripts/validation-timing/test_measure.py -- \
+  python3 -m unittest discover -s scripts/validation-timing -p 'test_*.py'
+```
+
+元のKRR入口は `Justfile:658-659` の
+`automation-validation-timing-test` です。移植後もテスト内容・assert・record
+schema・非shell実行契約は変更していません。
