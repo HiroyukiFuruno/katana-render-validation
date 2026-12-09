@@ -1,0 +1,55 @@
+name: Reference image comparison
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  parity:
+    name: Reference image comparison (Linux x64)
+    if: github.event_name == 'push' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Checkout the original comparison implementation
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: HiroyukiFuruno/katana-render-runtime
+          ref: 805d199265c015b515af11f3e5db640a59203d04
+          persist-credentials: false
+          path: .krr-baseline
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/mermaid/diagram_theme.ts
+            /scripts/mermaid/official-reference-mode.ts
+            /scripts/mermaid/reference_compare_options.ts
+            /scripts/mermaid/reference_image_ops.ts
+            /scripts/mermaid/reference_report.ts
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.5'
+      - name: Install the pinned ImageMagick
+        run: |
+          magick_dir="$RUNNER_TEMP/imagemagick"
+          mkdir -p "$magick_dir"
+          cd "$magick_dir"
+          curl --fail --location --retry 3 --output imagemagick.AppImage https://github.com/ImageMagick/ImageMagick/releases/download/7.1.2-33/ImageMagick-7.1.2-33-gcc-x86_64.AppImage
+          printf '%s  %s\n' af598b07ab4dd8b8123623602dc9fc69d5e32185a36fd3739795a0deb02c1fb7 imagemagick.AppImage | sha256sum --check
+          chmod +x imagemagick.AppImage
+          ./imagemagick.AppImage --appimage-extract > /dev/null
+          mkdir -p bin
+          ln -s ../squashfs-root/AppRun bin/magick
+          echo "$magick_dir/bin" >> "$GITHUB_PATH"
+          bin/magick -version
+      - name: Compare both implementations on the same input
+        env:
+          KRR_REFERENCE_SCORE_BASELINE: ${{ github.workspace }}/.krr-baseline
+        run: bun test --path-ignore-patterns 'tmp/**' ./scripts/reference-score/reference_image_ops_parity_test.ts
