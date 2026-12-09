@@ -63,7 +63,7 @@ def _write_fresh(path: Path, value: object) -> None:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="native_coverage_result_cli.py")
+    parser = argparse.ArgumentParser(prog="native_coverage_result_cli.py", allow_abbrev=False)
     parser.add_argument("--repo", required=True, type=Path)
     parser.add_argument("--owner", choices=local_result.SOURCE_OWNERS, default="mermaid")
     commands = parser.add_subparsers(dest="command", required=True)

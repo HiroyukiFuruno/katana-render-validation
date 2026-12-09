@@ -4,6 +4,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -22,6 +23,19 @@ class LocalCoverageAggregateUnitTests(unittest.TestCase):
         self.assertIsNone(row["failure"])
         self.assertEqual(run.call_count, 1)
         self.assertEqual(run.call_args_list[0].args[0][4], "local-validate")
+
+    def test_owner_uses_the_shared_validator_in_the_consumer_directory(self) -> None:
+        root = Path("/fixture")
+        result = subprocess.CompletedProcess[str]([], 0, '{"valid":true}', "")
+        with patch.object(aggregate.subprocess, "run", return_value=result) as run:
+            row = aggregate.validate_or_refresh(root, "root", owner="html")
+        self.assertTrue(row["valid"])
+        entry = Path(aggregate.__file__).resolve().with_name("native_coverage_result_cli.py")
+        self.assertEqual(run.call_args.args[0], [
+            sys.executable, str(entry), "--repo", str(root), "--owner", "html",
+            "local-validate", "--producer", "root",
+        ])
+        self.assertEqual(run.call_args.kwargs["cwd"], root)
 
     def test_authenticated_policy_failure_does_not_refresh(self) -> None:
         outputs = [
@@ -128,7 +142,7 @@ class LocalCoverageAggregateUnitTests(unittest.TestCase):
                     ])
 
                 self.assertEqual(exit_code, expected_exit)
-                validate.assert_called_once_with(root, "performance")
+                validate.assert_called_once_with(root, "performance", owner=None)
                 result = json.loads(output.getvalue())
                 self.assertEqual(result["schema"], aggregate.PRODUCER_VALIDATION_SCHEMA)
                 self.assertEqual(result["scope"], {

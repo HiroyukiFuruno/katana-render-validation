@@ -21,10 +21,13 @@ def _coverage_policy_diagnostic(stderr: str) -> str | None:
     return lines[0]
 
 
-def _cli(root: Path, command: str, producer: str) -> tuple[int, dict[str, object]]:
+def _cli(root: Path, command: str, producer: str, *, owner: str | None = None) -> tuple[int, dict[str, object]]:
+    entry = Path(__file__).resolve(strict=True).with_name("native_coverage_result_cli.py")
+    if entry.resolve(strict=True) != entry or not entry.is_file():
+        raise RuntimeError("shared coverage validator origin differs")
     result = subprocess.run(
-        [sys.executable, str(root / "scripts/release/native_coverage_result_cli.py"),
-         "--repo", str(root), command, "--producer", producer],
+        [sys.executable, str(entry), "--repo", str(root),
+         *(["--owner", owner] if owner is not None else []), command, "--producer", producer],
         cwd=root, check=False, capture_output=True, text=True, env=dict(os.environ),
     )
     try:
@@ -40,9 +43,9 @@ def _cli(root: Path, command: str, producer: str) -> tuple[int, dict[str, object
     return result.returncode, payload
 
 
-def validate_or_refresh(root: Path, producer: str) -> dict[str, object]:
+def validate_or_refresh(root: Path, producer: str, *, owner: str | None = None) -> dict[str, object]:
     recipe = PRODUCERS[producer]
-    before, validation = _cli(root, "local-validate", producer)
+    before, validation = _cli(root, "local-validate", producer, owner=owner)
     if before == 0 and validation.get("valid") is True:
         return {"producer": producer, "valid": True, "refreshed": False,
                 "failure": None, "validation": validation}
@@ -62,7 +65,7 @@ def validate_or_refresh(root: Path, producer: str) -> dict[str, object]:
         return {"producer": producer, "valid": False, "refreshed": True,
                 "failure": "invalid-collection", "validationBeforeExit": before,
                 "producerExit": fresh, "validation": validation}
-    after, refreshed_validation = _cli(root, "local-validate", producer)
+    after, refreshed_validation = _cli(root, "local-validate", producer, owner=owner)
     if after != 0 or refreshed_validation.get("valid") is not True:
         return {"producer": producer, "valid": False, "refreshed": True,
                 "failure": refreshed_validation.get("failure", "invalid-collection"),
@@ -75,15 +78,16 @@ def validate_or_refresh(root: Path, producer: str) -> dict[str, object]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("--repo", type=Path, required=True)
+    parser.add_argument("--owner", choices=("mermaid", "html"))
     parser.add_argument("--producer", choices=tuple(PRODUCERS))
     args = parser.parse_args(argv)
     root = args.repo.resolve(strict=True)
     rows = []
     selected_producers = (args.producer,) if args.producer is not None else tuple(PRODUCERS)
     for producer in selected_producers:
-        row = validate_or_refresh(root, producer)
+        row = validate_or_refresh(root, producer, owner=args.owner)
         rows.append(row)
         if row["valid"] is not True:
             break
