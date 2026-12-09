@@ -1,0 +1,60 @@
+name: Rust Facts analyzer
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  analyzer:
+    name: Rust Facts analyzer (${{ matrix.platform }})
+    if: github.event_name == 'push' || github.event.pull_request.draft == false
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: Linux x64
+          - os: windows-latest
+            platform: Windows x64
+          - os: macos-latest
+            platform: macOS arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          repository: HiroyukiFuruno/katana-render-runtime
+          ref: 805d199265c015b515af11f3e5db640a59203d04
+          persist-credentials: false
+          path: .krr-facts-baseline
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /Cargo.toml
+            /Cargo.lock
+            /crates/kdr-linter/Cargo.toml
+            /crates/katana-render-runtime/src/**/*.rs
+            /crates/katana-render-runtime/src/markdown/diagram_runtime/generated/mathjax-runtime.min.js
+            /crates/katana-render-runtime/src/markdown/diagram_runtime/source/mathjax/runtime_definition.ts
+            /crates/katana-render-runtime/src/markdown/mathjax_renderer/js_runtime/render_mathjax.js
+            /scripts/runtime-bundles/runtime-bundle-definitions.ts
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: '1.100.1'
+          components: rustfmt, clippy
+      - run: cargo fmt --manifest-path rust-facts/Cargo.toml --all -- --check
+      - run: cargo clippy --manifest-path rust-facts/Cargo.toml --locked --all-targets --all-features -- -D warnings
+      - run: cargo test --manifest-path rust-facts/Cargo.toml --locked --all-targets --all-features
+        env:
+          KATANA_RUST_FACTS_BASELINE: ${{ github.workspace }}/.krr-facts-baseline
