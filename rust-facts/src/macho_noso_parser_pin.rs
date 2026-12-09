@@ -30,7 +30,7 @@ impl ParserPin {
         let linter = Self::parse_manifest(&build.linter_manifest, "linter")?;
         let lock = Self::parse_manifest(&build.cargo_lock, "lock")?;
         Self::validate_object_dependency(&workspace, &linter)?;
-        let checksum = Self::locked_object_checksum(&lock)?;
+        let checksum = Self::linked_object_checksum(&lock)?;
         Ok(
             json!({"crate": "object", "version": OBJECT_VERSION, "checksum": checksum,
                   "features": ["read", "std"]}),
@@ -69,6 +69,15 @@ impl ParserPin {
             return Err("parser-pin:manifest-dependency-drift".into());
         }
         Ok(())
+    }
+
+    fn linked_object_checksum(lock: &toml::Value) -> Result<&str, String> {
+        let checksum = Self::locked_object_checksum(lock)?;
+        let shared_lock = Self::parse_manifest(include_str!("../Cargo.lock"), "shared-lock")?;
+        if checksum != Self::locked_object_checksum(&shared_lock)? {
+            return Err("parser-pin:linked-object-checksum-drift".into());
+        }
+        Ok(checksum)
     }
 
     fn locked_object_checksum(lock: &toml::Value) -> Result<&str, String> {

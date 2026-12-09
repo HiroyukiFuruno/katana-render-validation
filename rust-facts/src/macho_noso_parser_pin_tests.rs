@@ -74,6 +74,17 @@ fn rejects_missing_and_ambiguous_lock_entries() -> Result<(), String> {
 }
 
 #[test]
+fn rejects_an_owner_checksum_that_differs_from_the_linked_parser() -> Result<(), String> {
+    assert_eq!(
+        ParserPin::linked_object_checksum(&valid_lock()?)
+            .err()
+            .as_deref(),
+        Some("parser-pin:linked-object-checksum-drift")
+    );
+    Ok(())
+}
+
+#[test]
 fn rejects_missing_package_catalog_and_incomplete_package_entries() -> Result<(), String> {
     for source in [
         "metadata = 1",
