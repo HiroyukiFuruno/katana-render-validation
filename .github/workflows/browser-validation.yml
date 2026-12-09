@@ -26,6 +26,17 @@ jobs:
       - run: bun test --path-ignore-patterns 'tmp/**' ./scripts/shared/cli_options_test.ts
       - name: Install the file descriptor observer
         run: test -x /usr/bin/lsof || (sudo apt-get update && sudo apt-get install --yes lsof)
+      - name: Install Just for the Rust Facts receipt tests
+        run: |
+          host_test_just_archive="$RUNNER_TEMP/just-1.59.0-linux-x64.tar.gz"
+          host_test_just_bin="$RUNNER_TEMP/rust-facts-bin"
+          mkdir "$host_test_just_bin"
+          curl --fail --silent --show-error --location \
+            'https://github.com/casey/just/releases/download/1.59.0/just-1.59.0-x86_64-unknown-linux-musl.tar.gz' \
+            --output "$host_test_just_archive"
+          printf '%s  %s\n' '409044617b6f06517c1035e55ca38c8c856ff8b650e41bc2aa1ef82d5903a23e' "$host_test_just_archive" | sha256sum --check
+          tar --extract --gzip --file "$host_test_just_archive" --directory "$host_test_just_bin" just
+          printf '%s\n' "$host_test_just_bin" >> "$GITHUB_PATH"
       - run: bun test --path-ignore-patterns 'tmp/**' ./scripts/native-build/
       - run: bun run --bun playwright install --with-deps chromium
       - name: Checkout the original SVG rasterizer
