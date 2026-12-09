@@ -59,9 +59,34 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _run(argv: list[str], *, check: bool = True) -> str:
+def _path_for_cwd(cwd: Path | None) -> str | None:
+    if cwd is None:
+        return None
+    entries = os.get_exec_path()
+    return os.pathsep.join(
+        str(cwd / entry) if not Path(entry).is_absolute() else entry for entry in entries
+    )
+
+
+def _environment_for_cwd(cwd: Path | None) -> dict[str, str] | None:
+    if cwd is None:
+        return None
+    environment = dict(os.environ)
+    path = _path_for_cwd(cwd)
+    if path is not None:
+        environment["PATH"] = path
+    return environment
+
+
+def _run(argv: list[str], *, check: bool = True, cwd: Path | None = None) -> str:
     try:
-        result = subprocess.run(argv, text=True, capture_output=True, check=False, timeout=30)
+        if cwd is None:
+            result = subprocess.run(argv, text=True, capture_output=True, check=False, timeout=30)
+        else:
+            result = subprocess.run(
+                argv, cwd=cwd, env=_environment_for_cwd(cwd), text=True,
+                capture_output=True, check=False, timeout=30,
+            )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise LinuxCoverageContextError("a required Linux identity command failed") from error
     output = (result.stdout + result.stderr).strip()
@@ -77,8 +102,8 @@ def _safe_text(value: str, label: str) -> str:
     return normalized
 
 
-def _version(argv: list[str], label: str) -> str:
-    output = _run(argv)
+def _version(argv: list[str], label: str, *, cwd: Path | None = None) -> str:
+    output = _run(argv, cwd=cwd)
     match = VERSION_RE.search(output)
     if match is None:
         raise LinuxCoverageContextError(f"{label} version could not be identified")
@@ -123,8 +148,9 @@ def _record_tree(path: Path, records: dict[str, str], role: str,
         _record_tree(child, records, f"{role}/{child.name}", next_ancestors)
 
 
-def _command_path(name: str) -> Path:
-    resolved = shutil.which(name)
+def _command_path(name: str, *, cwd: Path | None = None) -> Path:
+    search_path = _path_for_cwd(cwd)
+    resolved = shutil.which(name, path=search_path)
     if resolved is None:
         raise LinuxCoverageContextError("a required Linux tool is unavailable")
     path = Path(resolved)
@@ -137,7 +163,8 @@ def _command_path(name: str) -> Path:
     return path
 
 
-def _record_tools(records: dict[str, str], rustup_llvm_cov: Path) -> dict[str, str]:
+def _record_tools(records: dict[str, str], rustup_llvm_cov: Path,
+                  *, cwd: Path | None = None) -> dict[str, str]:
     commands = {
         "rustc": (["rustc", "--version"], "rustc"),
         "cargo": (["cargo", "--version"], "cargo"),
@@ -150,20 +177,28 @@ def _record_tools(records: dict[str, str], rustup_llvm_cov: Path) -> dict[str, s
     }
     tools: dict[str, str] = {}
     for key, (argv, executable) in commands.items():
-        path = _command_path(executable)
+        path = _command_path(executable, cwd=cwd)
         _file_digest(path, records, f"tool:{key}")
-        tools[key] = _version(argv, key)
-    tools["llvm"] = _record_llvm_version(records, rustup_llvm_cov)
+        tools[key] = _version(argv, key) if cwd is None else _version(argv, key, cwd=cwd)
+    tools["llvm"] = (
+        _record_llvm_version(records, rustup_llvm_cov)
+        if cwd is None else _record_llvm_version(records, rustup_llvm_cov, cwd=cwd)
+    )
     for name in EXTRA_TOOLS:
-        path = _command_path(name)
+        path = _command_path(name, cwd=cwd)
         _file_digest(path, records, f"extra-tool:{name}")
-        _version([name, "--version"], name)
+        if cwd is None:
+            _version([name, "--version"], name)
+        else:
+            _version([name, "--version"], name, cwd=cwd)
     return tools
 
 
-def _record_llvm_version(records: dict[str, str], path: Path) -> str:
+def _record_llvm_version(records: dict[str, str], path: Path, *, cwd: Path | None = None) -> str:
     _file_digest(path, records, "rustup-llvm:llvm-cov-selected")
-    return _version([str(path), "--version"], "llvm")
+    return _version([str(path), "--version"], "llvm") if cwd is None else _version(
+        [str(path), "--version"], "llvm", cwd=cwd
+    )
 
 
 def _validate_environment(env: Mapping[str, str], system: str, machine: str) -> dict[str, str]:
@@ -190,10 +225,10 @@ def _validate_environment(env: Mapping[str, str], system: str, machine: str) -> 
     }
 
 
-def _record_environment(env: Mapping[str, str], records: dict[str, str]) -> None:
+def _record_environment(env: Mapping[str, str], records: dict[str, str], *, cwd: Path | None = None) -> None:
     for key in (*FIXED_ENV, "LANG", "LC_ALL", "LC_CTYPE", "TZ"):
         records[f"environment:{key}"] = _sha256(env.get(key, "<absent>").encode())
-    locale_output = _run(["locale"])
+    locale_output = _run(["locale"], cwd=cwd)
     records["locale:effective"] = _sha256(locale_output.encode())
 
 
@@ -221,10 +256,10 @@ def _record_runtime_configs(repo: Path, records: dict[str, str], env: Mapping[st
     _record_fontconfig_closure(records)
 
 
-def _record_fontconfig_closure(records: dict[str, str]) -> None:
-    executable = _command_path("fc-conflist")
+def _record_fontconfig_closure(records: dict[str, str], *, cwd: Path | None = None) -> None:
+    executable = _command_path("fc-conflist", cwd=cwd)
     _file_digest(executable, records, "fontconfig:fc-conflist")
-    config_paths = _fontconfig_config_paths(_run([str(executable)]))
+    config_paths = _fontconfig_config_paths(_run([str(executable)], cwd=cwd))
     for index, config_path in enumerate(config_paths):
         _record_tree(config_path, records, f"fontconfig:ruleset-{index}")
 
@@ -260,11 +295,16 @@ def _font_inventory_digest(output: str, records: dict[str, str]) -> str:
     return _sha256("\n".join(sorted(entries)).encode())
 
 
-def _record_fonts(records: dict[str, str]) -> None:
-    output = _run(["fc-list", "--format", "%{family}\t%{style}\t%{index}\t%{file}\n"])
+def _record_fonts(records: dict[str, str], *, cwd: Path | None = None) -> None:
+    output = _run(
+        ["fc-list", "--format", "%{family}\t%{style}\t%{index}\t%{file}\n"], cwd=cwd
+    )
     records["fonts:inventory"] = _font_inventory_digest(output, records)
     for family in ("sans-serif", "serif", "monospace"):
-        match = _run(["fc-match", "--format", "%{family}\t%{style}\t%{index}\t%{file}", family])
+        match = _run(
+            ["fc-match", "--format", "%{family}\t%{style}\t%{index}\t%{file}", family],
+            cwd=cwd,
+        )
         fields = match.split("\t", 3)
         if len(fields) != 4 or not fields[3]:
             raise LinuxCoverageContextError("fontconfig family resolution is incomplete")
@@ -273,29 +313,29 @@ def _record_fonts(records: dict[str, str]) -> None:
         records[f"font-match-result:{family}"] = _sha256("\t".join((*fields[:3], matched_sha)).encode())
 
 
-def collect_font_inventory() -> tuple[str, int]:
+def collect_font_inventory(cwd: Path | None = None) -> tuple[str, int]:
     """Return the validated Linux font/fontconfig inventory digest and count."""
     records: dict[str, str] = {}
-    _record_fontconfig_closure(records)
-    _record_fonts(records)
+    _record_fontconfig_closure(records, cwd=cwd)
+    _record_fonts(records, cwd=cwd)
     return _sha256(json.dumps(records, sort_keys=True, separators=(",", ":")).encode()), len(records)
 
 
-def _record_rust_toolchain(records: dict[str, str]) -> Path:
-    active = _run(["rustup", "show", "active-toolchain"])
+def _record_rust_toolchain(records: dict[str, str], *, cwd: Path | None = None) -> Path:
+    active = _run(["rustup", "show", "active-toolchain"], cwd=cwd)
     if not re.fullmatch(r"stable-[A-Za-z0-9_]+-unknown-linux-gnu(?: \(default\))?", active):
         raise LinuxCoverageContextError("Rustup active toolchain is outside the reviewed stable profile")
-    components = _run(["rustup", "component", "list", "--installed"])
+    components = _run(["rustup", "component", "list", "--installed"], cwd=cwd)
     if not any(line.startswith("llvm-tools-") and line.endswith("-unknown-linux-gnu")
                for line in components.splitlines()):
         raise LinuxCoverageContextError("Rustup LLVM tools component is unavailable")
-    verbose = _run(["rustc", "-vV"])
+    verbose = _run(["rustc", "-vV"], cwd=cwd)
     host = re.search(r"^host: ([A-Za-z0-9_-]+)$", verbose, re.M)
-    sysroot = _run(["rustc", "--print", "sysroot"])
+    sysroot = _run(["rustc", "--print", "sysroot"], cwd=cwd)
     if host is None:
         raise LinuxCoverageContextError("Rust compiler host identity is unavailable")
     for name in ("rustc", "cargo"):
-        selected = Path(_run(["rustup", "which", name]))
+        selected = Path(_run(["rustup", "which", name], cwd=cwd))
         _file_digest(selected, records, f"rustup-selected:{name}")
     tool_dir = Path(sysroot) / "lib/rustlib" / host.group(1) / "bin"
     for name in ("llvm-cov", "llvm-profdata"):
@@ -314,14 +354,14 @@ def _opaque_version_digest(version: str, label: str) -> str:
     return _sha256(encoded)
 
 
-def _record_packages(repo: Path, records: dict[str, str]) -> None:
+def _record_packages(repo: Path, records: dict[str, str], *, cwd: Path | None = None) -> None:
     for package in FONT_PACKAGES:
-        version = _run(["dpkg-query", "-W", "-f=${Version}", package])
+        version = _run(["dpkg-query", "-W", "-f=${Version}", package], cwd=cwd)
         records[f"package:{package}"] = _opaque_version_digest(version, "package")
-    dot = _command_path("dot")
+    dot = _command_path("dot", cwd=cwd)
     _file_digest(dot, records, "graphviz:dot")
-    records["graphviz:version"] = _sha256(_run(["dot", "-V"]).encode())
-    cache_dir = _run(["bash", str(repo / "scripts/plantuml/cache-dir.sh")])
+    records["graphviz:version"] = _sha256(_run(["dot", "-V"], cwd=cwd).encode())
+    cache_dir = _run(["bash", str(repo / "scripts/plantuml/cache-dir.sh")], cwd=cwd)
     try:
         justfile = (repo / "Justfile").read_text()
     except OSError as error:
@@ -329,7 +369,10 @@ def _record_packages(repo: Path, records: dict[str, str]) -> None:
     versions = re.findall(r'^PLANTUML_JAR_VERSION := "([^"]+)"$', justfile, re.M)
     if len(versions) != 1:
         raise LinuxCoverageContextError("PlantUML version pin is unavailable")
-    jar = Path(cache_dir) / versions[0] / "plantuml.jar"
+    cache_path = Path(cache_dir)
+    if not cache_path.is_absolute():
+        cache_path = repo / cache_path
+    jar = cache_path / versions[0] / "plantuml.jar"
     try:
         jar_bytes = jar.read_bytes()
         checksum_manifest = (repo / "crates/katana-render-runtime/vendor/plantuml" / versions[0] / "plantuml.jar.sha256").read_text()
@@ -349,6 +392,12 @@ def _environment_hash(records: Mapping[str, str]) -> str:
 
 def collect_context(repo: Path, env: Mapping[str, str] | None = None, *, system: str | None = None,
                     machine: str | None = None) -> coverage_result.JsonObject:
+    root = repo.resolve(strict=True)
+    return _collect_context(root, env, system=system, machine=machine)
+
+
+def _collect_context(repo: Path, env: Mapping[str, str] | None = None, *, system: str | None = None,
+                     machine: str | None = None) -> coverage_result.JsonObject:
     """Collect the supported GitHub-hosted Linux context without exposing host paths."""
     environment = os.environ if env is None else env
     profile = _validate_environment(environment, system or platform.system(), machine or platform.machine())
@@ -363,13 +412,13 @@ def collect_context(repo: Path, env: Mapping[str, str] | None = None, *, system:
     tested_sha = head.stdout.strip()
     coverage_result._verify_tested_source(root, tested_sha)
     records: dict[str, str] = {}
-    _record_environment(environment, records)
+    _record_environment(environment, records, cwd=root)
     try:
         _record_runtime_configs(root, records, environment)
-        _record_fonts(records)
-        _record_packages(root, records)
-        llvm_cov = _record_rust_toolchain(records)
-        tools = _record_tools(records, llvm_cov)
+        _record_fonts(records, cwd=root)
+        _record_packages(root, records, cwd=root)
+        llvm_cov = _record_rust_toolchain(records, cwd=root)
+        tools = _record_tools(records, llvm_cov, cwd=root)
     except OSError as error:
         raise LinuxCoverageContextError("Linux runtime identity could not be read") from error
     result: coverage_result.JsonObject = {

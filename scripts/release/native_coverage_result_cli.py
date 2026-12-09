@@ -97,12 +97,12 @@ def _context(path: Path) -> coverage_result.JsonObject:
     return coverage_result.parse_coverage_context(_read_json(path, "coverage context"))
 
 
-def _font_environment() -> dict[str, object]:
+def _font_environment(repo: Path) -> dict[str, object]:
     if sys.platform == "darwin":
         inventory_sha, record_count = local_context.collect_font_inventory()
         platform_name = "Darwin"
     elif sys.platform.startswith("linux"):
-        inventory_sha, record_count = linux_context.collect_font_inventory()
+        inventory_sha, record_count = linux_context.collect_font_inventory(cwd=repo)
         platform_name = "Linux"
     else:
         return {
@@ -161,7 +161,7 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
             raise linux_context.LinuxCoverageContextError("Linux host identity could not be read") from error
     if args.command == "font-context":
         try:
-            return _font_environment()
+            return _font_environment(repo)
         except (local_context.LocalCoverageContextError, linux_context.LinuxCoverageContextError) as error:
             return {
                 "schema": "krr-font-environment-v1", "cacheable": False,

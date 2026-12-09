@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -21,6 +22,20 @@ class LinuxCoverageContextTests(unittest.TestCase):
             "ImageVersion": "2026.10.17.1",
             "GITHUB_WORKFLOW_SHA": "a" * 40,
         }
+
+    def test_bound_command_scope_uses_repository_cwd_for_path_tool(self) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            tool_dir = root / "bin"
+            tool_dir.mkdir()
+            probe = tool_dir / "cwd-probe"
+            probe.write_text("#!/bin/sh\npwd\n", encoding="utf-8")
+            probe.chmod(0o755)
+            with patch.dict(os.environ, {"PATH": "bin"}, clear=False):
+                self.assertEqual(linux_context._command_path("cwd-probe", cwd=root), probe)
+                self.assertEqual(
+                    linux_context._run(["cwd-probe"], cwd=root), str(root.resolve())
+                )
 
     def test_rejects_non_linux_and_unreviewed_architecture(self) -> None:
         for system, machine in (("Darwin", "arm64"), ("Linux", "aarch64")):
