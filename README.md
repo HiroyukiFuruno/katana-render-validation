@@ -42,3 +42,12 @@ python3 scripts/validation-timing/measure.py \
 元のKRR入口は `Justfile:658-659` の
 `automation-validation-timing-test` です。移植後もテスト内容・assert・record
 schema・非shell実行契約は変更していません。
+
+## TOML読み込み
+
+`scripts/release/toml_loader.py` と `toml_loader_test.py`、ライセンスと由来を含む
+`_tomli/` はKRRの `805d199265c015b515af11f3e5db640a59203d04` から移しました。
+
+Ubuntuの必須CIは、固定したKRRから実際の利用スクリプト2本とそのimport先を取得し、
+一時ディレクトリで `toml_loader_test.py` の既存13件を実行します。利用スクリプトの
+正本はKRRにあります。

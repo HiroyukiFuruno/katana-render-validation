@@ -22,3 +22,26 @@ jobs:
         with:
           python-version: '3.13'
       - run: python3 -m unittest discover -s scripts/validation-timing -p test_measure.py --failfast
+      - name: Checkout the KRR consumer fixtures
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: HiroyukiFuruno/katana-render-runtime
+          ref: 805d199265c015b515af11f3e5db640a59203d04
+          persist-credentials: false
+          path: .krr-baseline
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/release/html_performance_harness_dependency_closure.py
+            /scripts/release/update_html_performance_harness_lock.py
+            /scripts/release/update_usvg_skrifa_pair.py
+            /scripts/release/verify_dependency_freshness.py
+      - name: Test the shared TOML loader
+        shell: bash
+        run: |
+          test_root=$(mktemp -d "$RUNNER_TEMP/krr-toml-loader.XXXXXX")
+          trap 'rm -rf -- "$test_root"' EXIT
+          mkdir -p "$test_root/scripts/release"
+          cp -R scripts/release/{toml_loader.py,toml_loader_test.py,_tomli} "$test_root/scripts/release/"
+          cp .krr-baseline/scripts/release/*.py "$test_root/scripts/release/"
+          cd "$test_root"
+          python3 -m unittest discover -s scripts/release -p toml_loader_test.py --failfast
