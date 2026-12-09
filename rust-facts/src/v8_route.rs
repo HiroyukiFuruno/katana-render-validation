@@ -18,7 +18,15 @@ pub(super) fn inspect_v8_compile(
     facts: &mut Vec<Value>,
 ) -> Result<(), String> {
     let path = RUST_INPUTS[DIAGRAM_JS_RUNTIME_INPUT_INDEX];
-    let source = &sources[path];
+    inspect_evaluation(&sources[path], path, facts)?;
+    super::v8_compile::inspect_compiler_helper(sources, facts)
+}
+
+pub(super) fn inspect_evaluation(
+    source: &Source,
+    path: &str,
+    facts: &mut Vec<Value>,
+) -> Result<(), String> {
     let evaluate = super::source::free_function(&source.ast, "evaluate")?;
     let projected = capture::evaluate(&evaluate.block)?;
     let block = &projected;
@@ -36,7 +44,6 @@ pub(super) fn inspect_v8_compile(
         ],
     )?;
     record_fact(facts, "v8-compile-order", path, evaluate.span());
-    super::v8_compile::inspect_compiler_helper(sources, facts)?;
     Ok(())
 }
 

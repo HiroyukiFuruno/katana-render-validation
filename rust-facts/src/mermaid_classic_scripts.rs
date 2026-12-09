@@ -51,6 +51,10 @@ const RESOURCE_LOADER_INPUT_INDEX: usize = 6;
 const BACKEND_INPUT_INDEX: usize = 7;
 const INSTANCE_INPUT_INDEX: usize = 8;
 const SCHEMA: &str = "kdr-linter/mermaid-classic-script-facts/v1";
+const SCRIPT_EXECUTION_INPUT: &str = "katana-js-runtime/src/script_execution.rs";
+const RESOURCE_ADAPTER_INPUT: &str =
+    "katana-render-mermaid/src/markdown/runtime_resource_loader.rs";
+const SPLIT_INPUTS: &[&str] = &[SCRIPT_EXECUTION_INPUT, RESOURCE_ADAPTER_INPUT];
 
 type InputReader<'a, T> = dyn FnMut(&Path, &str) -> Result<T, String> + 'a;
 
@@ -86,16 +90,20 @@ fn inspect_root_with(
         &build.workspace_manifest,
         &build.linter_manifest,
     )?;
+    let split = super::profile::active()?.source_layout == super::profile::SourceLayout::Split;
+    let split_inputs = if split { SPLIT_INPUTS } else { &[] };
     let sources = INPUTS[..RUST_INPUT_COUNT]
         .iter()
+        .chain(split_inputs)
         .map(|path| Ok((*path, read_source(&root, path)?)))
         .collect::<Result<BTreeMap<_, _>, String>>()?;
     let mut facts = Vec::new();
     let manifest = scripts::inspect_scripts(&sources[INPUTS[SCRIPT_INPUT_INDEX]], &mut facts)?;
-    inspect_routes(&sources, &mut facts)?;
+    inspect_routes(&sources, &mut facts, split)?;
     super::sort_facts(&mut facts);
     let hashes = INPUTS
         .iter()
+        .chain(split_inputs)
         .map(|path| Ok((*path, read_hash(&root, path)?)))
         .collect::<Result<BTreeMap<_, _>, String>>()?;
     verify_source_snapshots(&source_hashes(&sources), &hashes)?;
@@ -112,13 +120,17 @@ fn source_hashes<'a>(sources: &BTreeMap<&'a str, source::Source>) -> BTreeMap<&'
 fn inspect_routes(
     sources: &BTreeMap<&str, source::Source>,
     facts: &mut Vec<Value>,
+    split: bool,
 ) -> Result<(), String> {
     route::inspect_caller(&sources[INPUTS[CALLER_INPUT_INDEX]], facts)?;
-    resource_route::inspect(
-        &sources[INPUTS[RENDER_INPUT_INDEX]],
-        &sources[INPUTS[RESOURCE_LOADER_INPUT_INDEX]],
-    )?;
-    resource_backend::inspect(&sources[INPUTS[BACKEND_INPUT_INDEX]])?;
+    let loader = &sources[INPUTS[RESOURCE_LOADER_INPUT_INDEX]];
+    if split {
+        resource_loader::inspect_split(loader, &sources[RESOURCE_ADAPTER_INPUT])?;
+    } else {
+        resource_loader::inspect(loader)?;
+    }
+    resource_route::inspect(&sources[INPUTS[RENDER_INPUT_INDEX]])?;
+    resource_backend::inspect(&sources[INPUTS[BACKEND_INPUT_INDEX]], split)?;
     super::call_binding::ResourceLoaderGuard::require_bytes(
         &sources[source::RUST_INPUTS[source::RESOURCE_BYTES_INPUT_INDEX]].ast,
     )?;
@@ -126,8 +138,17 @@ fn inspect_routes(
         &sources[INPUTS[RENDER_INPUT_INDEX]],
         &sources[INPUTS[INSTANCE_INPUT_INDEX]],
     )?;
-    realm::inspect_realm(&sources[INPUTS[REALM_INPUT_INDEX]], facts)?;
-    super::v8_route::inspect_v8_compile(sources, facts)
+    let bridge_path = INPUTS[REALM_INPUT_INDEX];
+    let bridge = &sources[bridge_path];
+    if split {
+        let execution = &sources[SCRIPT_EXECUTION_INPUT];
+        realm::inspect_split_realm(bridge, &sources[INPUTS[4]], execution, bridge_path, facts)?;
+        super::v8_route::inspect_evaluation(execution, SCRIPT_EXECUTION_INPUT, facts)?;
+        super::v8_compile::inspect_split_compiler_helper(sources, execution, facts)
+    } else {
+        realm::inspect_realm(bridge, facts)?;
+        super::v8_route::inspect_v8_compile(sources, facts)
+    }
 }
 
 fn verify_source_snapshots(

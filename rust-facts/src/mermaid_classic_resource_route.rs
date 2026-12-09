@@ -13,8 +13,7 @@ const CACHE_DIGEST_STATEMENT: usize = 3;
 const SVG_RENDER_ARGUMENTS: usize = 4;
 const SVG_RENDER_CACHE_ARGUMENT: usize = 3;
 
-pub(super) fn inspect(render: &Source, loader: &Source) -> Result<(), String> {
-    super::resource_loader::inspect(loader)?;
+pub(super) fn inspect(render: &Source) -> Result<(), String> {
     inspect_origin(render)?;
     inspect_loaded(render)?;
     inspect_render_bundle(render)
