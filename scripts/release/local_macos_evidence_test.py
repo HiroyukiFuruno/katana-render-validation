@@ -793,6 +793,38 @@ class LocalMacosEvidenceTest(unittest.TestCase):
                 ))
                 fetch_host_tools.assert_not_called()
 
+    def test_graphviz_all_bottle_requires_matching_official_proof(self) -> None:
+        good = valid_comment()
+        payload = json.loads(comment_body(good).split("\n", 1)[1])
+        tools = payload["tools"]
+        binding = json.loads(tools["command_binding"])
+        native = fixture_host_tool_proof()
+        identities = json.loads(json.dumps(native.identities))
+        identities["graphviz"].append({
+            "name": "graphviz-metadata",
+            "version": "1.0.0",
+            "bottle_tag": "all",
+            "url": "https://ghcr.io/v2/homebrew/core/graphviz-metadata/blobs/sha256:" + "a" * 64,
+            "sha256": "a" * 64,
+        })
+        universal = EVIDENCE.TOOL_PROVENANCE.HostToolProof(
+            native.graphviz_files, native.java_files, identities, native.dot_path,
+        )
+        binding["host_tool_provenance"] = EVIDENCE.TOOL_PROVENANCE.serialized_host_tool_proof(universal)
+        tools["command_binding"] = json.dumps(binding)
+        EVIDENCE.validate_pinned_tools(tools)
+        comment = {**good, "body": EVIDENCE.MARKER + "\n" + json.dumps(payload)}
+        proof_scope = {
+            "expected_base": BASE, "expected_head": HEAD, "now": NOW,
+            "expected_workflow_digest": "d" * 64,
+        }
+        self.assertFalse(EVIDENCE.verify_from_api(REPOSITORY, 7, fetch=snapshots(comment), **proof_scope))
+        with patch.object(EVIDENCE, "fetch_official_host_tool_proof", return_value=universal):
+            self.assertTrue(EVIDENCE.verify_from_api(REPOSITORY, 7, fetch=snapshots(comment), **proof_scope))
+        binding["host_tool_provenance"]["identities"]["graphviz"][-1]["bottle_tag"] = "x86_64_linux"
+        with self.assertRaisesRegex(EVIDENCE.EvidenceError, "Graphviz dependency identity"):
+            EVIDENCE.validate_pinned_tools({**tools, "command_binding": json.dumps(binding)})
+
     def test_rejects_java_vendor_other_than_temurin_and_java_other_than_21(self) -> None:
         good = valid_comment()
         payload = json.loads(comment_body(good).split("\n", 1)[1])

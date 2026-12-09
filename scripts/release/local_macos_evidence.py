@@ -1416,7 +1416,7 @@ def validate_pinned_tools(versions: Any) -> None:
                 or not re.fullmatch(r"[a-z0-9][a-z0-9+@._-]{0,79}", identity["name"])
                 or not isinstance(identity.get("version"), str)
                 or not re.fullmatch(r"[0-9][A-Za-z0-9.+_-]{0,79}", identity["version"])
-                or identity.get("bottle_tag") != expected_tag
+                or identity.get("bottle_tag") not in (expected_tag, "all")
                 or not is_sha256(identity.get("sha256"))
                 or identity.get("url") != (
                     "https://ghcr.io/v2/homebrew/core/" + identity["name"].replace("@", "/")
