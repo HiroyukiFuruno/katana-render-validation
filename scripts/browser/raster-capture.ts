@@ -11,6 +11,22 @@ export async function resizeSvgCapture(
   await page.evaluate(sizeSvgCapture, { strict, mode, rawSvg: null });
 }
 
+export async function prepareStrictSvgCapture(
+  page: Pick<PageHandle, "evaluate" | "setViewportSize">,
+  rawSvg: string,
+): Promise<{ width: number; height: number }> {
+  if (page.setViewportSize === undefined) {
+    throw new Error("Strict capture requires viewport resizing support");
+  }
+  const viewport = await page.evaluate(sizeSvgCapture, {
+    strict: true,
+    mode: "strictViewBox",
+    rawSvg,
+  });
+  await page.setViewportSize(viewport);
+  return viewport;
+}
+
 function sizeSvgCapture({
   strict,
   mode,
