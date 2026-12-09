@@ -7,6 +7,7 @@
     "./browser/*": "./scripts/browser/*.ts",
     "./browser-legacy/*": "./scripts/browser-legacy/*.ts",
     "./native-build/file-records": "./scripts/native-build/file-records.ts",
+    "./native-build/font-environment": "./scripts/native-build/font-environment.ts",
     "./native-build/git-source-manifest": "./scripts/native-build/git-source-manifest.ts",
     "./native-build/git-source-observation": "./scripts/native-build/git-source-observation.ts",
     "./native-build/managed-build-schemas": "./scripts/native-build/managed-build-schemas.ts",
