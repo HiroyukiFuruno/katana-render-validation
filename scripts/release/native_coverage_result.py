@@ -18,7 +18,8 @@ from types import ModuleType
 from typing import cast
 
 from native_nextest_coverage_commands import (
-    ROOT_TEST_ONLY_SHA256, nextest_arguments, report_arguments, root_coverage_ignore_regex,
+    ROOT_TEST_ONLY_SHA256, nextest_arguments, nextest_user_config, report_arguments, root_coverage_ignore_regex,
+    standalone_owner_coverage,
 )
 
 
@@ -310,14 +311,15 @@ def _domain_command(root: Path, domain: str, report_name: str, threads: str) -> 
     manifest_argv = list(argv)
     if domain == "root":
         manifest_argv[manifest_argv.index("--output-path") + 1] = f"{REPORT_DIRECTORY}/{report_name}"
-        manifest_argv[manifest_argv.index("--ignore-filename-regex") + 1] = root_coverage_ignore_regex(Path("<REPO>"))
+        if not standalone_owner_coverage(root):
+            manifest_argv[manifest_argv.index("--ignore-filename-regex") + 1] = root_coverage_ignore_regex(Path("<REPO>"))
     record: JsonObject = {
         "guardDomain": domain, "justTarget": just_target, "argv": manifest_argv,
         "selectedTarget": str(selected.relative_to(root)),
     }
     if domain == "root":
         test_argv = ["cargo", *nextest_arguments(root, "" if threads == "default" else threads, None)]
-        test_argv[test_argv.index("--user-config-file") + 1] = "scripts/release/nextest-local-user.toml"
+        test_argv[test_argv.index("--user-config-file") + 1] = nextest_user_config(root).relative_to(root).as_posix()
         record["testScope"] = {
             "initialArgv": test_argv,
             "retry": "authenticated-full-run-uuid",
