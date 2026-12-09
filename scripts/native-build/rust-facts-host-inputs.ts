@@ -34,9 +34,15 @@ export function parseRustFactsHostMetadata(bytes: Buffer): unknown {
   return metadataSchema.parse(value);
 }
 
+export function matchesRustFactsCargoTarget(root: string, target: string): boolean {
+  // WindowsではJustが渡したスラッシュ表記をCargoがそのまま返す場合がある。
+  const reported = path.sep === "\\" ? target.replaceAll("/", "\\") : target;
+  return reported === path.join(root, "target");
+}
+
 function packageRoots(root: string, value: unknown, profile: RustFactsHostOwnerProfile): string[] {
   const metadata = metadataSchema.parse(value);
-  if (metadata.target_directory !== path.join(root, "target"))
+  if (!matchesRustFactsCargoTarget(root, metadata.target_directory))
     throw new Error("Rust facts host metadata target differs");
   const host = metadata.packages.filter(
     (item) =>
