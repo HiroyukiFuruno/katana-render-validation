@@ -86,7 +86,13 @@ pub(super) fn parser_pin(
         parser_manifests(root, build_lock, build_workspace, build_linter)?;
     validate_workspace_parser(&workspace)?;
     validate_linter_parser(&linter)?;
-    locked_syn_version(&lock)
+    let version = locked_syn_version(&lock)?;
+    let linked_lock = toml::from_str(include_str!("../Cargo.lock"))
+        .map_err(|error| format!("parser-pin:shared-lock:{error}"))?;
+    if version != locked_syn_version(&linked_lock)? {
+        return Err("parser-pin:linked-syn-version-drift".into());
+    }
+    Ok(version)
 }
 
 fn parser_manifests(

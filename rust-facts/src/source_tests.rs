@@ -7,7 +7,7 @@ mod source_parser_pin_io_tests;
 const INPUT_PATHS: &[&str] = &["Cargo.toml", "Cargo.lock", "crates/kdr-linter/Cargo.toml"];
 const WORKSPACE: &str = "[workspace]\n[workspace.dependencies]\nsyn = { version = \"3\", features = [\"full\", \"visit\"] }\n";
 const LINTER: &str = "[dependencies]\nsyn = { workspace = true }\n";
-const LOCK: &str = "[[package]]\nname = \"syn\"\nversion = \"3.0.9\"\n";
+const LOCK: &str = "[[package]]\nname = \"syn\"\nversion = \"3.0.10\"\n";
 
 #[test]
 fn parsed_block_rejects_missing_function_and_invalid_rust() {
@@ -260,7 +260,19 @@ fn mathjax_consumer_facts_ast_linter_accepts_current_parser_pin()
         "unexpected current parser: {version}"
     );
     let pinned = fixture.inspect_parser_pin_inputs(WORKSPACE, LINTER, LOCK)?;
-    assert_eq!(pinned, "3.0.9");
+    assert_eq!(pinned, "3.0.10");
+    Ok(())
+}
+
+#[test]
+fn mathjax_consumer_facts_ast_linter_rejects_a_different_linked_parser()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = Fixture::copy_mathjax_inputs(INPUT_PATHS)?;
+    let other_version = LOCK.replace("3.0.10", "3.0.9");
+    let error = fixture
+        .inspect_parser_pin_inputs(WORKSPACE, LINTER, &other_version)
+        .expect_err("owner manifest cannot attest a different parser");
+    assert_eq!(error.to_string(), "parser-pin:linked-syn-version-drift");
     Ok(())
 }
 
