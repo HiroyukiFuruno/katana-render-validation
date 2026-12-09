@@ -9,6 +9,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from native_coverage_local_result import SOURCE_OWNERS
+
 PRODUCERS = {"root": "root-test-and-coverage", "performance": "performance-harness-coverage"}
 AGGREGATE_SCHEMA = "krr-native-local-coverage-aggregate-v1"
 PRODUCER_VALIDATION_SCHEMA = "krr-native-local-coverage-producer-validation-v1"
@@ -80,7 +82,7 @@ def validate_or_refresh(root: Path, producer: str, *, owner: str | None = None) 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("--repo", type=Path, required=True)
-    parser.add_argument("--owner", choices=("mermaid", "html"))
+    parser.add_argument("--owner", choices=SOURCE_OWNERS)
     parser.add_argument("--producer", choices=tuple(PRODUCERS))
     args = parser.parse_args(argv)
     root = args.repo.resolve(strict=True)

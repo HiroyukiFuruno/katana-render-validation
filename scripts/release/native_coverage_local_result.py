@@ -61,7 +61,8 @@ class LocalCoverageError(ValueError):
     """Raised when a local coverage producer receipt cannot be trusted."""
 
 
-SOURCE_OWNERS = ("mermaid", "html")
+STANDALONE_SOURCE_OWNERS = ("plantuml", "svg")
+SOURCE_OWNERS = ("mermaid", "html", *STANDALONE_SOURCE_OWNERS)
 _SOURCE_OWNER: ContextVar[str] = ContextVar(
     "native_coverage_source_owner", default="mermaid"
 )
@@ -71,7 +72,7 @@ _SOURCE_OWNER: ContextVar[str] = ContextVar(
 def source_manifest_owner(owner: str) -> Iterator[None]:
     """Bind one explicit owner to source-manifest reads for this invocation."""
     if owner not in SOURCE_OWNERS:
-        raise LocalCoverageError("source manifest owner must be mermaid or html")
+        raise LocalCoverageError("source manifest owner must be one of: " + ", ".join(SOURCE_OWNERS))
     token = _SOURCE_OWNER.set(owner)
     try:
         yield
@@ -100,7 +101,11 @@ def _producer_domains(producer: object) -> tuple[str, ...]:
 
 
 def _source_query(repo: Path, *, coverage_inputs: bool) -> object:
-    script = repo / "scripts" / _SOURCE_OWNER.get() / "native-source-manifest.ts"
+    owner = _SOURCE_OWNER.get()
+    if owner in STANDALONE_SOURCE_OWNERS:
+        script = Path(__file__).resolve().parents[1] / "native-build/owner-coverage-source.ts"
+    else:
+        script = repo / "scripts" / owner / "native-source-manifest.ts"
     command = ["bun", "run", str(script), "--root", str(repo)]
     if coverage_inputs:
         command.append("--coverage-inputs")

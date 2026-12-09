@@ -23,7 +23,15 @@ ROOT_TEST_ONLY_SHA256 = {
 }
 
 
+def standalone_owner_coverage(repo: Path) -> bool:
+    installed = repo / "node_modules/katana-render-validation/scripts/release" / Path(__file__).name
+    return Path(__file__).resolve() == installed
+
+
 def root_coverage_ignore_regex(repo: Path) -> str:
+    if standalone_owner_coverage(repo):
+        return "^$"
+
     def escaped_path(path: Path) -> str:
         parts = path.parts
         if path.anchor:
@@ -43,12 +51,18 @@ def clean_arguments() -> list[str]:
     return ["llvm-cov", "clean", "--workspace", "--profraw-only"]
 
 
+def nextest_user_config(repo: Path) -> Path:
+    if standalone_owner_coverage(repo):
+        return Path(__file__).resolve().with_name("nextest-local-user.toml")
+    return repo / "scripts/release/nextest-local-user.toml"
+
+
 def nextest_arguments(repo: Path, threads: str, parent: str | None) -> list[str]:
     arguments = [
         "llvm-cov", "nextest", "--workspace", "--all-targets", "--all-features",
         "--locked", "--cargo-profile", "krr-coverage", "--no-report",
         "--no-fail-fast", "--retries", "0", "--user-config-file",
-        str(repo / "scripts/release/nextest-local-user.toml"),
+        str(nextest_user_config(repo)),
     ]
     if threads:
         if not threads.isdecimal() or int(threads) < 1:

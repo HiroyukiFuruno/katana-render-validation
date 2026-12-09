@@ -2,4 +2,5 @@ __pycache__/
 /scripts/runtime-module-syntax/node_modules/
 /node_modules/
 /.tmp/
+/tmp/
 /rust-facts/target/
