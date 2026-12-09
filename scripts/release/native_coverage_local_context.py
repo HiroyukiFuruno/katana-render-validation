@@ -94,8 +94,8 @@ def _path_id(path: Path) -> str:
     return _sha256(os.fsencode(str(path.resolve(strict=True))))
 
 
-def _tool_version(argv: list[str], label: str) -> str:
-    output = _run(argv)
+def _tool_version(argv: list[str], label: str, *, cwd: Path | None = None) -> str:
+    output = _run(argv, cwd=cwd)
     first = next((" ".join(line.split()) for line in output.splitlines() if line.strip()), "")
     if not first or len(first) > 120 or any(ord(char) < 32 for char in first):
         raise LocalCoverageContextError("tool_version_unavailable")
@@ -105,16 +105,17 @@ def _tool_version(argv: list[str], label: str) -> str:
     return summary
 
 
-def _llvm_version(path: Path) -> str:
-    output = _run([str(path), "--version"])
+def _llvm_version(path: Path, *, cwd: Path) -> str:
+    output = _run([str(path), "--version"], cwd=cwd)
     match = re.search(r"\bLLVM version ([0-9]+(?:\.[0-9]+){1,3}(?:[-+][A-Za-z0-9._-]+)?)", output)
     if match is None:
         raise LocalCoverageContextError("llvm_version_unavailable")
     return f"LLVM {match.group(1)}"
 
 
-def _resolve_tool(name: str) -> Path:
-    found = shutil.which(name)
+def _resolve_tool(name: str, *, cwd: Path | None = None) -> Path:
+    search_path = None if cwd is None else os.pathsep.join(str(cwd / directory) for directory in os.get_exec_path())
+    found = shutil.which(name, path=search_path)
     if found is None:
         raise LocalCoverageContextError("required_tool_unavailable")
     try:
@@ -142,11 +143,12 @@ def _record_environment(env: Mapping[str, str]) -> str:
     return _sha256(_canonical(values))
 
 
-def _record_command(name: str, version_argv: list[str], records: dict[str, dict[str, object]], role: str) -> str:
-    path = _resolve_tool(name)
+def _record_command(name: str, version_argv: list[str], records: dict[str, dict[str, object]], role: str,
+                    *, cwd: Path | None = None) -> str:
+    path = _resolve_tool(name, cwd=cwd)
     _record_file(path, records, f"tool:{role}:{_path_id(path)}")
     _record_macho_closure(path, records, role)
-    return _tool_version(version_argv, role)
+    return _tool_version(version_argv, role, cwd=cwd)
 
 
 def _macho_rpaths(binary: Path) -> list[str]:
@@ -214,20 +216,20 @@ def _record_macho_closure(path: Path, records: dict[str, dict[str, object]], rol
             queue.append(dependency)
 
 
-def _rust_tool_paths(records: dict[str, dict[str, object]]) -> str:
-    rustup = _resolve_tool("rustup")
+def _rust_tool_paths(repo: Path, records: dict[str, dict[str, object]]) -> str:
+    rustup = _resolve_tool("rustup", cwd=repo)
     _record_file(rustup, records, f"tool:rustup:{_path_id(rustup)}")
-    rtk = _resolve_tool("rtk")
+    rtk = _resolve_tool("rtk", cwd=repo)
     _record_file(rtk, records, f"tool:rtk:{_path_id(rtk)}")
-    _tool_version(["rtk", "--version"], "rtk")
-    rustc = Path(_run(["rustup", "which", "rustc"])).resolve(strict=True)
-    cargo = Path(_run(["rustup", "which", "cargo"])).resolve(strict=True)
+    _tool_version(["rtk", "--version"], "rtk", cwd=repo)
+    rustc = Path(_run(["rustup", "which", "rustc"], cwd=repo)).resolve(strict=True)
+    cargo = Path(_run(["rustup", "which", "cargo"], cwd=repo)).resolve(strict=True)
     _record_file(rustc, records, f"rustup:rustc:{_path_id(rustc)}")
     _record_file(cargo, records, f"rustup:cargo:{_path_id(cargo)}")
     _record_macho_closure(rustc, records, "rustc")
     _record_macho_closure(cargo, records, "cargo")
-    sysroot = Path(_run(["rustc", "--print", "sysroot"])).resolve(strict=True)
-    host_line = next((line.removeprefix("host: ") for line in _run(["rustc", "-vV"]).splitlines()
+    sysroot = Path(_run(["rustc", "--print", "sysroot"], cwd=repo)).resolve(strict=True)
+    host_line = next((line.removeprefix("host: ") for line in _run(["rustc", "-vV"], cwd=repo).splitlines()
                       if line.startswith("host: ")), "")
     if not host_line:
         raise LocalCoverageContextError("rust_target_unavailable")
@@ -240,7 +242,7 @@ def _rust_tool_paths(records: dict[str, dict[str, object]]) -> str:
         _record_file(candidate, records, f"rustup-llvm:{name}:{_path_id(candidate)}")
         _record_macho_closure(candidate, records, name)
         if name == "llvm-cov":
-            version = _llvm_version(candidate)
+            version = _llvm_version(candidate, cwd=repo)
             records["llvm-version"] = {"sha256": _sha256(version.encode()), "size": len(version)}
     standard_library = sysroot / "lib" / "rustlib" / host / "lib"
     try:
@@ -553,7 +555,7 @@ def _record_cargo_metadata(repo: Path, label: str, metadata: object,
 
 def _record_cargo_dependencies(repo: Path, records: dict[str, dict[str, object]],
                                profile: dict[str, object] | None = None) -> None:
-    host_output = _run(["rustc", "-vV"])
+    host_output = _run(["rustc", "-vV"], cwd=repo)
     host = next((line.removeprefix("host: ") for line in host_output.splitlines()
                  if line.startswith("host: ")), "")
     if not host or any(character.isspace() for character in host):
@@ -592,10 +594,10 @@ def _collect_tool_stage(repo: Path, env: Mapping[str, str]) -> tuple[dict[str, s
     started = time.perf_counter()
     records: dict[str, dict[str, object]] = {}
     tools: dict[str, str] = {}
-    tools["rustc"] = _record_command("rustc", ["rustc", "--version"], records, "rustc")
-    tools["cargo"] = _record_command("cargo", ["cargo", "--version"], records, "cargo")
-    tools["cargoLlvmCov"] = _record_command("cargo-llvm-cov", ["cargo", "llvm-cov", "--version"], records, "cargoLlvmCov")
-    tools["cargoNextest"] = _record_command("cargo-nextest", ["cargo", "nextest", "--version"], records, "cargoNextest")
+    tools["rustc"] = _record_command("rustc", ["rustc", "--version"], records, "rustc", cwd=repo)
+    tools["cargo"] = _record_command("cargo", ["cargo", "--version"], records, "cargo", cwd=repo)
+    tools["cargoLlvmCov"] = _record_command("cargo-llvm-cov", ["cargo", "llvm-cov", "--version"], records, "cargoLlvmCov", cwd=repo)
+    tools["cargoNextest"] = _record_command("cargo-nextest", ["cargo", "nextest", "--version"], records, "cargoNextest", cwd=repo)
     tools["llvm"] = ""
     tools["java"] = _record_command("java", ["java", "-version"], records, "java")
     tools["bun"] = _record_command("bun", ["bun", "--version"], records, "bun")
@@ -603,7 +605,7 @@ def _collect_tool_stage(repo: Path, env: Mapping[str, str]) -> tuple[dict[str, s
     tools["python"] = _record_command("python3", ["python3", "--version"], records, "python")
     tools["graphviz"] = _record_command("dot", ["dot", "-V"], records, "graphviz")
     tools["plantuml"] = _record_plantuml(repo, records, env)
-    tools["llvm"] = _rust_tool_paths(records)
+    tools["llvm"] = _rust_tool_paths(repo, records)
     system_profiler = Path("/usr/sbin/system_profiler")
     _record_file(system_profiler, records, "tool:system-profiler")
     _record_macho_closure(system_profiler, records, "system-profiler")

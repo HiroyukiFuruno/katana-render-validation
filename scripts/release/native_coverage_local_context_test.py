@@ -17,6 +17,35 @@ import native_coverage_local_context as local_context
 
 
 class LocalCoverageContextTests(unittest.TestCase):
+    def test_rust_tool_paths_use_the_target_checkout_for_all_probes(self) -> None:
+        with TemporaryDirectory() as directory:
+            repo = Path(directory).resolve()
+            tools = repo / "bin"
+            tools.mkdir()
+            rustlib = repo / "sysroot/lib/rustlib/fixture-host"
+            (rustlib / "bin").mkdir(parents=True)
+            (rustlib / "lib").mkdir()
+            (rustlib / "lib/libstd.rlib").write_bytes(b"owner rust standard library")
+            programs = {
+                tools / "rtk": 'printf "rtk fixture\\n"',
+                tools / "rustup": 'test "$1" = which && printf "%s/bin/%s\\n" "$PWD" "$2"',
+                tools / "rustc": 'case "$1" in --print) printf "%s/sysroot\\n" "$PWD";; -vV) printf "host: fixture-host\\n";; esac',
+                tools / "cargo": 'printf "cargo fixture\\n"',
+                rustlib / "bin/llvm-cov": 'test -d "$PWD/sysroot" && printf "LLVM version 99.1.0\\n"',
+                rustlib / "bin/llvm-profdata": 'exit 0',
+            }
+            for script, command in programs.items():
+                script.write_text(f"#!/bin/sh\n{command}\n", encoding="utf-8")
+                script.chmod(0o755)
+
+            records: dict[str, dict[str, object]] = {}
+            with patch.dict(os.environ, {"PATH": "bin"}), patch.object(local_context, "_record_macho_closure"):
+                self.assertEqual(local_context._rust_tool_paths(repo, records), "LLVM 99.1.0")
+                self.assertEqual(local_context._record_command("cargo", ["cargo", "--version"], records, "cargo",
+                                                                cwd=repo), "cargo fixture")
+            self.assertEqual(records[f"rustup:rustc:{local_context._path_id(tools / 'rustc')}"]["sha256"],
+                             hashlib.sha256((tools / "rustc").read_bytes()).hexdigest())
+
     def test_plantuml_cache_script_runs_in_the_target_checkout(self) -> None:
         with TemporaryDirectory() as directory:
             root = Path(directory).resolve()
