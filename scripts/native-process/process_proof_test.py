@@ -4,6 +4,7 @@ import json
 import sys
 import tempfile
 import unittest
+from typing import get_type_hints
 from pathlib import Path
 
 
@@ -11,6 +12,11 @@ import process_proof
 
 
 class ProcessProofTests(unittest.TestCase):
+    def test_worker_callback_annotations_resolve(self) -> None:
+        annotations = get_type_hints(process_proof._measurement_command)
+        self.assertIn("worker_environment_projection", annotations)
+        self.assertIn("worker_runtime_identity", annotations)
+
     def test_lifecycle_serialization_matches_the_original_wire_bytes(self) -> None:
         self.assertEqual(process_proof.encoded({"marker": "日本語"}), b'{"marker":"\\u65e5\\u672c\\u8a9e"}')
 

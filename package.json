@@ -9,6 +9,8 @@
     "./native-build/file-records": "./scripts/native-build/file-records.ts",
     "./native-build/git-source-manifest": "./scripts/native-build/git-source-manifest.ts",
     "./native-build/managed-build-schemas": "./scripts/native-build/managed-build-schemas.ts",
+    "./native-build/managed-cargo-artifact": "./scripts/native-build/managed-cargo-artifact.ts",
+    "./native-build/managed-cargo-output": "./scripts/native-build/managed-cargo-output.ts",
     "./native-build/managed-json": "./scripts/native-build/managed-json.ts",
     "./native-build/managed-input-schemas": "./scripts/native-build/managed-input-schemas.ts",
     "./native-build/owned-process": "./scripts/native-build/owned-process.ts",

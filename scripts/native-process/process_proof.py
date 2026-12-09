@@ -22,6 +22,8 @@ from types import FrameType
 from typing import BinaryIO, Callable, Iterable, Literal, Mapping, NamedTuple, Sequence, TypedDict, cast
 
 JsonObject = dict[str, object]
+WorkerProjection = Callable[[Mapping[str, str]], JsonObject]
+WorkerIdentity = Callable[[str], JsonObject]
 MeasurementRole = Literal["tool-query", "metadata", "preflight", "build", "worker"]
 MEASUREMENT_LIMITS: dict[MeasurementRole, float] = {
     "tool-query": 30, "metadata": 120, "preflight": 120, "build": 1800, "worker": 60,
