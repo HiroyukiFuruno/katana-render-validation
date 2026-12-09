@@ -18,6 +18,35 @@ import native_nextest_root_coverage as root_coverage
 
 
 class RootCoverageCommandTests(unittest.TestCase):
+    def test_installed_runner_uses_its_own_pinned_nextest_config(self) -> None:
+        repo = Path("/owners/katana-svg-engine")
+        installed = repo / "node_modules/katana-render-validation/scripts/release"
+        with patch.object(commands, "__file__", str(installed / "native_nextest_coverage_commands.py")):
+            argv = commands.nextest_arguments(repo, "2", None)
+        self.assertEqual(argv[argv.index("--user-config-file") + 1], str(installed / "nextest-local-user.toml"))
+
+    def test_installed_runner_requires_the_matching_owner(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory).resolve()
+            installed = repo / "node_modules/katana-render-validation/scripts/release"
+            installed.mkdir(parents=True)
+            runner = installed / "native_nextest_root_coverage.py"
+            runner.touch()
+            (repo / "Cargo.toml").write_text('[package]\nname = "katana-svg-engine"\n', encoding="utf8")
+            argv = [str(runner), "--repo", str(repo), "--owner"]
+            with patch.object(root_coverage, "__file__", str(runner)), \
+                    patch.object(root_coverage, "run_root", return_value=0) as run, \
+                    patch.object(sys, "argv", [*argv, "svg"]):
+                self.assertEqual(root_coverage.main(), 0)
+                run.assert_called_once_with(repo)
+            with patch.object(root_coverage, "__file__", str(runner)), \
+                    patch.object(root_coverage, "run_root") as run, \
+                    patch.object(sys, "argv", [*argv, "plantuml"]), \
+                    self.assertRaises(SystemExit) as rejected:
+                root_coverage.main()
+            self.assertEqual(rejected.exception.code, 2)
+            run.assert_not_called()
+
     def test_full_and_retry_keep_the_same_complete_scope(self) -> None:
         repo = Path("/krr")
         parent = str(uuid.uuid4())

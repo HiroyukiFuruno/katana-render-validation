@@ -43,12 +43,20 @@ def clean_arguments() -> list[str]:
     return ["llvm-cov", "clean", "--workspace", "--profraw-only"]
 
 
+def nextest_user_config(repo: Path) -> Path:
+    installed = repo / "node_modules/katana-render-validation/scripts/release/nextest-local-user.toml"
+    shared = Path(__file__).resolve().with_name("nextest-local-user.toml")
+    if shared == installed:
+        return shared
+    return repo / "scripts/release/nextest-local-user.toml"
+
+
 def nextest_arguments(repo: Path, threads: str, parent: str | None) -> list[str]:
     arguments = [
         "llvm-cov", "nextest", "--workspace", "--all-targets", "--all-features",
         "--locked", "--cargo-profile", "krr-coverage", "--no-report",
         "--no-fail-fast", "--retries", "0", "--user-config-file",
-        str(repo / "scripts/release/nextest-local-user.toml"),
+        str(nextest_user_config(repo)),
     ]
     if threads:
         if not threads.isdecimal() or int(threads) < 1:

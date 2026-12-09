@@ -18,7 +18,7 @@ from types import ModuleType
 from typing import cast
 
 from native_nextest_coverage_commands import (
-    ROOT_TEST_ONLY_SHA256, nextest_arguments, report_arguments, root_coverage_ignore_regex,
+    ROOT_TEST_ONLY_SHA256, nextest_arguments, nextest_user_config, report_arguments, root_coverage_ignore_regex,
 )
 
 
@@ -317,7 +317,7 @@ def _domain_command(root: Path, domain: str, report_name: str, threads: str) -> 
     }
     if domain == "root":
         test_argv = ["cargo", *nextest_arguments(root, "" if threads == "default" else threads, None)]
-        test_argv[test_argv.index("--user-config-file") + 1] = "scripts/release/nextest-local-user.toml"
+        test_argv[test_argv.index("--user-config-file") + 1] = nextest_user_config(root).relative_to(root).as_posix()
         record["testScope"] = {
             "initialArgv": test_argv,
             "retry": "authenticated-full-run-uuid",

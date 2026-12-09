@@ -13,6 +13,7 @@ import shlex
 import subprocess
 import sys
 import time
+import tomllib
 from typing import cast
 import uuid
 
@@ -260,12 +261,25 @@ def run_root(repo: Path) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, required=True)
+    parser.add_argument("--owner", choices=local.SOURCE_OWNERS)
     args = parser.parse_args()
     repo = args.repo
-    if not repo.is_absolute() or repo.resolve() != repo or repo != Path(__file__).resolve().parents[2]:
-        parser.error("--repo must be this physical KRR repository")
+    if not repo.is_absolute() or repo.resolve() != repo:
+        parser.error("--repo must be a canonical physical repository")
     try:
-        return run_root(repo)
+        script = Path(__file__).resolve()
+        if repo != script.parents[2]:
+            packages = {"html": "katana-render-html", "mermaid": "katana-render-mermaid",
+                        "plantuml": "katana-render-plantuml", "svg": "katana-svg-engine"}
+            installed = repo / "node_modules/katana-render-validation/scripts/release" / script.name
+            if args.owner is None or installed != script:
+                parser.error("--repo and --owner must identify the checkout using this installed validation package")
+            manifest = tomllib.loads((repo / "Cargo.toml").read_text(encoding="utf8"))
+            package = manifest.get("package")
+            if not isinstance(package, dict) or package.get("name") != packages[args.owner]:
+                parser.error("Cargo package differs from the selected coverage owner")
+        with local.source_manifest_owner(args.owner or "mermaid"):
+            return run_root(repo)
     except (OSError, ValueError) as error:
         print(f"root Nextest coverage failed: {error}", file=sys.stderr)
         return 1

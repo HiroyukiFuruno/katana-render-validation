@@ -141,6 +141,20 @@ class NativeCoverageLocalResultTests(unittest.TestCase):
             calls[1][2], str(self.root / "scripts/mermaid/native-source-manifest.ts")
         )
 
+    def test_standalone_owners_use_the_common_manifest_entry(self) -> None:
+        expected = Path(local_result.__file__).resolve().parents[1] / "native-build/owner-coverage-source.ts"
+        for owner in ("plantuml", "svg"):
+            with self.subTest(owner=owner), local_result.source_manifest_owner(owner):
+                completed = subprocess.CompletedProcess(
+                    args=[], returncode=0, stdout=json.dumps(self.source_state), stderr=""
+                )
+                with patch.object(subprocess, "run", return_value=completed) as run:
+                    self.assertEqual(local_result._source_state(self.root), self.source_state)
+                self.assertEqual(
+                    run.call_args.args[0],
+                    ["bun", "run", str(expected), "--root", str(self.root), "--coverage-inputs"],
+                )
+
     def test_full_source_digest_rejects_malformed_manifest(self) -> None:
         valid = {
             "schema": "krr-native-build-source-manifest-v1",
