@@ -3,9 +3,11 @@ from __future__ import annotations
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -22,6 +24,73 @@ from run_locked_command import (
 
 
 class LockedCommandTest(unittest.TestCase):
+    def test_owner_root_supplies_both_default_locks(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            terminal = root / ".moon/cache/krr-terminal-report.lock"
+            producer = root / "tmp/quality/standalone-performance-coverage/root-nextest-producer.lock"
+            terminal.parent.mkdir(parents=True)
+            producer.parent.mkdir(parents=True)
+            with review_lock(terminal), patch("run_locked_command.sys.stderr", io.StringIO()):
+                self.assertEqual(_main(["--", sys.executable, "-c", "raise SystemExit(9)"], root=root), 1)
+            with review_lock(producer), patch("run_locked_command.sys.stderr", io.StringIO()):
+                self.assertEqual(_main(["--performance-coverage"], root=root), 1)
+
+    def test_termination_keeps_owner_locks_until_child_exits(self) -> None:
+        wrapper_code = """import sys
+from pathlib import Path
+from run_locked_command import _main
+raise SystemExit(_main(['--protect-root-producer', '--', *sys.argv[2:]], root=Path(sys.argv[1])))
+"""
+        child_code = """import signal
+import time
+from pathlib import Path
+
+def stop(signum, frame):
+    Path('stopping').touch()
+    while not Path('may-exit').is_file():
+        time.sleep(0.01)
+    raise SystemExit(0)
+
+signal.signal(signal.SIGTERM, stop)
+Path('started').touch()
+while True:
+    signal.pause()
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            locks = (
+                root / ".moon/cache/krr-terminal-report.lock",
+                root / "tmp/quality/standalone-performance-coverage/root-nextest-producer.lock",
+            )
+            with subprocess.Popen(
+                [sys.executable, "-c", wrapper_code, str(root), sys.executable, "-c", child_code],
+                cwd=Path(__file__).resolve().parent,
+            ) as wrapper:
+                try:
+                    self._wait_for_child_marker(root / "started", wrapper)
+                    wrapper.terminate()
+                    self._wait_for_child_marker(root / "stopping", wrapper)
+                    for lock in locks:
+                        with self.assertRaises(ReviewError), review_lock(lock):
+                            pass
+                finally:
+                    (root / "may-exit").touch()
+                    if wrapper.poll() is None and not (root / "stopping").exists():
+                        wrapper.terminate()
+                    result = wrapper.wait(timeout=12)
+            self.assertEqual(result, 128 + signal.SIGTERM)
+            for lock in locks:
+                with review_lock(lock):
+                    self.assertTrue(lock.is_file())
+
+    def _wait_for_child_marker(self, marker: Path, wrapper: subprocess.Popen[bytes]) -> None:
+        deadline = time.monotonic() + 5
+        while not marker.is_file():
+            if wrapper.poll() is not None or time.monotonic() >= deadline:
+                self.fail(f"locked child did not write {marker.name}")
+            time.sleep(0.01)
+
     def _fake_rtk(self, root: Path, marker: Path) -> Path:
         executable = root / "bin/rtk"
         executable.parent.mkdir(parents=True)
@@ -119,14 +188,22 @@ class LockedCommandTest(unittest.TestCase):
         observed: list[list[str]] = []
         def run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
             observed.append(command)
-            if "--dry-run" in command:
-                return subprocess.CompletedProcess(command, exit_code,
-                                                   "".join(f"{path}\n" for path in plan), "")
-            return subprocess.CompletedProcess(command, 0, "", "")
+            self.assertIn("--dry-run", command)
+            return subprocess.CompletedProcess(command, exit_code,
+                                                "".join(f"{path}\n" for path in plan), "")
+
+        def launch(command: list[str], owner: Path) -> int:
+            self.assertEqual(owner, root)
+            observed.append(command)
+            return 0
+
         selected = options if options is not None else [
             "--profile", "dev", "-p", "katana-render-runtime", "-p", "katana-render-runtime-assets",
         ]
-        with patch.object(subprocess, "run", side_effect=run):
+        with (
+            patch.object(subprocess, "run", side_effect=run),
+            patch("run_locked_command._run_child", side_effect=launch),
+        ):
             status = self._run_clean_with_refs(root, ["rtk", "proxy"], selected, root / "producer/lock",
                                                [root / "target/debug/krr"])
         return status, observed

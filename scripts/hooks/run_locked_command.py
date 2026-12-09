@@ -1,25 +1,28 @@
 from __future__ import annotations
 
 import os
+import signal
 import stat
 import subprocess
 import sys
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from types import FrameType
 
 from local_review_lock import review_lock
 from local_review_state import ReviewError
 
 ROOT = Path(__file__).resolve().parents[2]
-LOCK_PATH = ROOT / ".moon/cache/krr-terminal-report.lock"
-ROOT_PRODUCER_LOCK_PATH = ROOT / "tmp/quality/standalone-performance-coverage/root-nextest-producer.lock"
+TERMINAL_LOCK = Path(".moon/cache/krr-terminal-report.lock")
+ROOT_PRODUCER_LOCK = Path("tmp/quality/standalone-performance-coverage/root-nextest-producer.lock")
 PERFORMANCE_COVERAGE_MODE = "--performance-coverage"
 PERFORMANCE_COVERAGE_COMMAND = ["just", "performance-harness-coverage-run"]
 LOCK_CONTENTION_MESSAGE = (
     "another verification or update is active; retry after it finishes"
 )
 _SHARED_CAPACITY_BUILD = Path(__file__).resolve().parents[1] / "build"
+_SHARED_NATIVE_PROCESS = Path(__file__).resolve().parents[1] / "native-process"
 
 
 class _LockContentionError(ReviewError):
@@ -195,21 +198,66 @@ def _protected_clean_reference(command_arguments: list[str], root: Path) -> Path
     return None
 
 
+def _native_process_proof():
+    directory = str(_SHARED_NATIVE_PROCESS)
+    if directory not in sys.path:
+        sys.path.insert(0, directory)
+    import process_proof
+
+    expected = _SHARED_NATIVE_PROCESS / "process_proof.py"
+    if Path(process_proof.__file__).resolve(strict=True) != expected:
+        raise RuntimeError("native process proof import escaped the shared validation source")
+    return process_proof
+
+
 def _run_child(command: list[str], root: Path) -> int:
+    process_proof = _native_process_proof()
+    interrupted: int | None = None
+
+    def request_stop(signum: int, _frame: FrameType | None) -> None:
+        nonlocal interrupted
+        if interrupted is None:
+            interrupted = signum
+
+    signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    handlers = {signum: signal.getsignal(signum) for signum in signals}
     try:
-        result = subprocess.run(command, cwd=root, check=False, shell=False)
-    except OSError as error:
-        print(f"unable to run locked command: {error}", file=sys.stderr)
-        return 1
-    return result.returncode
+        for signum in signals:
+            signal.signal(signum, request_stop)
+        try:
+            child = subprocess.Popen(command, cwd=root, start_new_session=True)
+        except OSError as error:
+            print(f"unable to run locked command: {error}", file=sys.stderr)
+            return 128 + interrupted if interrupted is not None else 1
+        while interrupted is None:
+            try:
+                code = child.wait(timeout=0.1)
+            except subprocess.TimeoutExpired:
+                continue
+            if interrupted is None:
+                return code
+        while True:
+            try:
+                process_proof._close_measurement_group(child)
+            except RuntimeError as error:
+                print(f"locked command group is still being recovered: {error}", file=sys.stderr)
+            else:
+                return 128 + interrupted
+    finally:
+        for signum, handler in handlers.items():
+            signal.signal(signum, handler)
 
 
 def run_locked_command(
     arguments: list[str],
-    lock_path: Path = LOCK_PATH,
-    root_producer_lock_path: Path = ROOT_PRODUCER_LOCK_PATH,
+    lock_path: Path | None = None,
+    root_producer_lock_path: Path | None = None,
     root: Path = ROOT,
 ) -> int:
+    if lock_path is None:
+        lock_path = root / TERMINAL_LOCK
+    if root_producer_lock_path is None:
+        root_producer_lock_path = root / ROOT_PRODUCER_LOCK
     if arguments and arguments[0] == PERFORMANCE_COVERAGE_MODE:
         if arguments != [PERFORMANCE_COVERAGE_MODE]:
             print(
