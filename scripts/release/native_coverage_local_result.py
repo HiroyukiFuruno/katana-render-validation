@@ -688,7 +688,14 @@ def local_collect_finish(repo: Path, producer: str, producer_exit: int) -> JsonO
 def local_validate(repo: Path, producer: str) -> JsonObject:
     _ensure_report_directory(repo)
     receipt, identity = _authenticated_collection(repo, producer)
-    coverage_result.validate_collection_policy(receipt["domains"], _producer_domains(producer))
+    try:
+        coverage_result.validate_collection_policy(receipt["domains"], _producer_domains(producer))
+    except coverage_result.CoveragePolicyError as error:
+        if producer == "root":
+            diagnostic = coverage_result.authenticated_root_diagnostic(repo, receipt["domains"])
+            if diagnostic:
+                raise coverage_result.CoveragePolicyError(f"{error}. {diagnostic}") from error
+        raise
     return {"schema": COLLECTION_RECEIPT_SCHEMA, "valid": True,
             "cacheable": identity["cacheable"], "producer": producer}
 

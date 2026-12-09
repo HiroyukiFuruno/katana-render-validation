@@ -615,6 +615,27 @@ class NativeCoverageLocalResultTests(unittest.TestCase):
             with self.assertRaises(local_result.LocalCoverageError):
                 local_result.local_validate(self.root, "root")
 
+    def test_root_policy_failure_describes_authenticated_zero_count_regions(self) -> None:
+        fixture_helpers.write_fixture_report(
+            self.root, "root", count=10, covered=9, percent=90,
+            segments=[[1, 1, 0, True, True, False]],
+        )
+        report = self.root / coverage_result.REPORT_DIRECTORY / "root.json"
+        body = json.loads(report.read_text(encoding="utf-8"))
+        body["data"][0]["files"][0]["summary"] = {"lines": {"count": 10, "covered": 9}}
+        report.write_text(json.dumps(body), encoding="utf-8")
+        with (
+            patch.object(local_result, "_source_state", return_value=self.source_state),
+            patch.object(local_result, "_local_context", return_value=self.context),
+        ):
+            self.begin_producer("root")
+            local_result.local_collect_finish(self.root, "root", 0)
+            with self.assertRaisesRegex(
+                coverage_result.CoveragePolicyError,
+                r"private/source\.rs 9/10 \(1 uncovered\); zero-count regions starting on lines 1",
+            ):
+                local_result.local_validate(self.root, "root")
+
     def test_missing_performance_report_never_creates_receipt(self) -> None:
         self.prepare_reports()
         candidate = self.root / coverage_result.REPORT_DIRECTORY / "candidate.json"
