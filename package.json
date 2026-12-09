@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./browser/*": "./scripts/browser/*.ts",
+    "./browser-legacy/*": "./scripts/browser-legacy/*.ts",
     "./reference-score/*": "./scripts/reference-score/*.ts"
   },
   "dependencies": {
