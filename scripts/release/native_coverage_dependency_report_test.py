@@ -50,6 +50,17 @@ class DependencyUnionTest(unittest.TestCase):
         with self.assertRaisesRegex(CoverageResultError, "dependency has no mappings"):
             self.validate(report((A, 4, 3)), report((CONSUMER, 4, 4)), report((A, 4, 4)))
 
+    def test_rejects_partially_remapped_reports(self) -> None:
+        physical = "/physical/owner"
+        with self.assertRaisesRegex(CoverageResultError, "physical source root"):
+            validate_dependency_union_report(
+                report((A, 4, 3)),
+                report((A, 4, 2), (f"{physical}/src/b.rs", 5, 0)),
+                report((A, 4, 4)),
+                virtual_root=ROOT, source_paths=["src/a.rs", "src/b.rs"], owner="svg",
+                physical_roots=[physical],
+            )
+
     def test_requires_owner_file_inventory_and_rejects_aliases(self) -> None:
         baseline = report((A, 4, 3))
         for name in (f"{ROOT}/src/unknown.rs", f"{ROOT}/src/../src/a.rs"):
