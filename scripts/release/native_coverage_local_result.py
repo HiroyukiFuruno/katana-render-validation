@@ -19,6 +19,7 @@ from typing import cast
 
 import native_coverage_result as coverage_result
 import native_coverage_local_anchor as local_anchor
+from native_nextest_coverage_commands import OWNER_PACKAGES
 
 
 KEY_SCHEMA = "krr-native-local-coverage-key-v2"
@@ -61,8 +62,8 @@ class LocalCoverageError(ValueError):
     """Raised when a local coverage producer receipt cannot be trusted."""
 
 
-STANDALONE_SOURCE_OWNERS = ("plantuml", "svg")
-SOURCE_OWNERS = ("mermaid", "html", *STANDALONE_SOURCE_OWNERS)
+SOURCE_OWNERS = tuple(OWNER_PACKAGES)
+STANDALONE_SOURCE_OWNERS = tuple(owner for owner in SOURCE_OWNERS if owner not in {"mermaid", "html"})
 _SOURCE_OWNER: ContextVar[str] = ContextVar(
     "native_coverage_source_owner", default="mermaid"
 )

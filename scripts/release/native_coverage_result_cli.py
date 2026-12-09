@@ -18,6 +18,7 @@ import native_coverage_local_context as local_context
 import native_coverage_local_anchor as local_anchor
 import native_coverage_local_result as local_result
 import native_coverage_result as coverage_result
+from native_nextest_coverage_commands import OWNER_PACKAGES, owner_package_name, standalone_owner_coverage
 
 
 def _read_json(path: Path, label: str) -> object:
@@ -140,6 +141,9 @@ def _local_diagnose(repo: Path, producer: str) -> dict[str, object]:
 
 def _run(args: argparse.Namespace) -> dict[str, object]:
     repo = args.repo.resolve(strict=True)
+    if args.command.startswith("local-") and standalone_owner_coverage(repo):
+        if owner_package_name(repo) != OWNER_PACKAGES[args.owner]:
+            raise coverage_result.CoverageResultError("Cargo package differs from the selected coverage owner")
     if args.command == "local-key":
         return local_result.local_key(repo, args.producer)
     if args.command == "local-begin":

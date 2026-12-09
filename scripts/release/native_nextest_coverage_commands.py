@@ -4,9 +4,22 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
+import tomllib
 import uuid
 
 REPORT_DIRECTORY = Path("tmp/quality/standalone-performance-coverage")
+OWNER_PACKAGES = {
+    "mermaid": "katana-render-mermaid",
+    "html": "katana-render-html",
+    "plantuml": "katana-render-plantuml",
+    "svg": "katana-svg-engine",
+    "contract": "katana-render-contract",
+    "support": "katana-render-support",
+    "js": "katana-js-runtime",
+    "bridge": "katana-diagram-bridge",
+    "mathjax": "katana-render-mathjax",
+    "drawio": "katana-render-drawio",
+}
 
 # WHY: 公式v8へ戻すまでの同梱バインディングと専用ビルドアダプターだけを集計から外す（#121）。
 RUNTIME_DIRECTORY = Path("crates/katana-render-runtime")
@@ -28,8 +41,19 @@ def standalone_owner_coverage(repo: Path) -> bool:
     return Path(__file__).resolve() == installed
 
 
-def root_coverage_ignore_regex(repo: Path) -> str:
-    if standalone_owner_coverage(repo):
+def owner_package_name(repo: Path) -> str | None:
+    try:
+        manifest = tomllib.loads((repo / "Cargo.toml").read_text(encoding="utf8"))
+    except tomllib.TOMLDecodeError:
+        return None
+    package = manifest.get("package")
+    name = package.get("name") if isinstance(package, dict) else None
+    return name if isinstance(name, str) else None
+
+
+def root_coverage_ignore_regex(repo: Path, *, manifest_root: Path | None = None) -> str:
+    standalone = standalone_owner_coverage(repo)
+    if standalone and owner_package_name(repo) != OWNER_PACKAGES["js"]:
         return "^$"
 
     def escaped_path(path: Path) -> str:
@@ -38,8 +62,9 @@ def root_coverage_ignore_regex(repo: Path) -> str:
             parts = (parts[0].removesuffix(path.anchor[-1:]), *parts[1:])
         return r"[/\\]".join(re.escape(part) for part in parts)
 
-    test_only = [escaped_path(repo / path) for path in ROOT_TEST_ONLY_SHA256]
-    runtime = repo / RUNTIME_DIRECTORY
+    report_root = repo if manifest_root is None else manifest_root
+    test_only = [] if standalone else [escaped_path(report_root / path) for path in ROOT_TEST_ONLY_SHA256]
+    runtime = report_root if standalone else report_root / RUNTIME_DIRECTORY
     # WHY: LLVMはRustの#[path]が残すsrc/../を正規化せず、正規表現はPOSIX EREとして解釈する。
     vendor_paths = (runtime / TEMPORARY_V8_SOURCE_DIRECTORY,
                     runtime / "src/.." / TEMPORARY_V8_SOURCE_DIRECTORY)
