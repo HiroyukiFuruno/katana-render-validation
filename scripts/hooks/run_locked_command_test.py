@@ -96,8 +96,12 @@ while True:
         executable.parent.mkdir(parents=True)
         executable.write_text(
             f"#!{sys.executable}\n"
-            "import sys\n"
+            "import json, os, sys\n"
             "from pathlib import Path\n"
+            "if sys.argv[1:4] == ['proxy', 'cargo', 'metadata']:\n"
+            "    target = Path(os.environ.get('CARGO_TARGET_DIR', 'target')).resolve()\n"
+            "    print(json.dumps({'target_directory': str(target), 'build_directory': str(target)}))\n"
+            "    raise SystemExit(0)\n"
             "if sys.argv[1:3] != ['proxy', 'cargo'] or sys.argv[3] != 'clean':\n"
             "    raise SystemExit(99)\n"
             f"Path({str(marker)!r}).write_text('ran', encoding='utf-8')\n",
@@ -160,6 +164,7 @@ while True:
         producer_lock: Path,
         protected_refs: list[Path],
         path: str | None = None,
+        metadata_build: Path | None = None,
     ) -> int:
         environment = {"CARGO_TARGET_DIR": str(root / "target")}
         if protected_refs:
@@ -169,19 +174,37 @@ while True:
         if path is not None:
             environment["PATH"] = path
         with patch.dict(os.environ, environment):
-            return run_locked_command(
-                [
-                    "--protect-root-producer",
-                    "--",
-                    *launcher,
-                    "cargo",
-                    "clean",
-                    *options,
-                ],
-                root / "outer/review.lock",
-                producer_lock,
-                root,
-            )
+            original_run = subprocess.run
+
+            def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+                if "metadata" in command:
+                    target = Path(os.environ["CARGO_TARGET_DIR"]).resolve()
+                    build = (metadata_build or target).resolve()
+                    return subprocess.CompletedProcess(
+                        command,
+                        0,
+                        json.dumps({
+                            "target_directory": str(target),
+                            "build_directory": str(build),
+                        }) + "\n",
+                        "",
+                    )
+                return original_run(command, **kwargs)
+
+            with patch.object(subprocess, "run", side_effect=run):
+                return run_locked_command(
+                    [
+                        "--protect-root-producer",
+                        "--",
+                        *launcher,
+                        "cargo",
+                        "clean",
+                        *options,
+                    ],
+                    root / "outer/review.lock",
+                    producer_lock,
+                    root,
+                )
 
     def _planned_package_clean(self, root: Path, plan: list[Path], *, exit_code: int = 0,
                                options: list[str] | None = None) -> tuple[int, list[list[str]]]:
@@ -342,6 +365,28 @@ while True:
             self.assertFalse(marker.exists())
             self.assertEqual(reserved.read_text(encoding="utf-8"), "binary")
 
+    def test_protected_clean_rejects_reserved_separate_build_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            build = root / "separate-build"
+            reserved = build / "script-output"
+            reserved.parent.mkdir(parents=True)
+            reserved.write_text("binary", encoding="utf-8")
+            marker = root / "child-ran"
+            rtk = self._fake_rtk(root, marker)
+            status = self._run_clean_with_refs(
+                root,
+                [str(rtk), "proxy"],
+                [],
+                root / "producer/lock",
+                [reserved],
+                str(rtk.parent),
+                build,
+            )
+            self.assertEqual(status, 1)
+            self.assertFalse(marker.exists())
+            self.assertEqual(reserved.read_text(encoding="utf-8"), "binary")
+
     def test_profile_dev_exact_selectors_narrow_only_the_debug_directory(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -373,6 +418,60 @@ while True:
             with patch.dict(os.environ, {"CARGO_TARGET_DIR": str(target)}):
                 command = ["--", "rtk", "proxy", "cargo", "clean", "--profile", "dev"]
                 self.assertEqual(_cargo_clean_target(command, root), target.resolve())
+
+    def test_explicit_target_dir_wins_over_config_and_skips_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            target = root / "explicit-target"
+            command = [
+                "--", "rtk", "proxy", "cargo", "+stable", "clean",
+                "--config", 'build.target-dir="ignored-target"',
+                "--target-dir", str(target),
+            ]
+            with patch.dict(os.environ, {}, clear=True), patch.object(subprocess, "run") as run:
+                self.assertEqual(_cargo_clean_target(command, root), target)
+            run.assert_not_called()
+
+    def test_metadata_resolves_toolchain_config_and_manifest_in_order(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            manifest = root / "nested/Cargo.toml"
+            command = [
+                "--", "rtk", "proxy", "cargo", "+stable", "clean",
+                "--config", 'build.target-dir="configured-target"',
+                "--manifest-path", str(manifest),
+            ]
+            target = root / "configured-target"
+            metadata = subprocess.CompletedProcess(
+                command, 0, json.dumps({"target_directory": str(target)}) + "\n", "",
+            )
+            with patch.dict(os.environ, {}, clear=True), patch.object(
+                subprocess, "run", return_value=metadata
+            ) as run:
+                self.assertEqual(_cargo_clean_target(command, root), target)
+            run.assert_called_once_with(
+                [
+                    "rtk", "proxy", "cargo", "+stable", "metadata", "--offline", "--no-deps",
+                    "--format-version", "1", "--config",
+                    'build.target-dir="configured-target"', "--manifest-path", str(manifest),
+                ],
+                cwd=root,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+
+    def test_global_config_before_clean_is_rejected_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            command = [
+                "--", "rtk", "proxy", "cargo",
+                "--config", 'build.target-dir="unchecked-target"', "clean",
+            ]
+            with patch.dict(os.environ, {}, clear=True), self.assertRaisesRegex(
+                RuntimeError, "global Cargo options before clean"
+            ):
+                _cargo_clean_target(command, root)
 
     def test_real_profile_dev_clean_preserves_reserved_coverage_reference(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import signal
 import stat
@@ -54,28 +55,144 @@ def _acquire_lock(path: Path) -> Iterator[None]:
         lock_stack.close()
 
 
-def _cargo_clean_target(command_arguments: list[str], root: Path) -> Path | None:
-    _unwrap_cargo = _capacity_guard()._unwrap_cargo
+def _cargo_config_target(value: str) -> None:
+    key, separator, raw = value.partition("=")
+    if not separator or key.strip() != "build.target-dir":
+        raise RuntimeError("unsupported cargo --config override for protected clean")
+    raw = raw.strip()
+    if len(raw) < 2 or raw[0] not in "\"'" or raw[-1] != raw[0]:
+        raise RuntimeError("cargo --config build.target-dir requires a quoted path")
 
-    words = _unwrap_cargo(command_arguments[1:])
-    if len(words) < 2 or Path(words[0]).name != "cargo" or words[1] != "clean":
+
+def _cargo_words(command_arguments: list[str]) -> tuple[list[str], int, list[str]] | None:
+    raw_words = command_arguments[1:]
+    words = _capacity_guard()._unwrap_cargo(raw_words)
+    launcher = raw_words[: len(raw_words) - len(words)]
+    if not words or Path(words[0]).name != "cargo":
         return None
+    command_index = 1
+    if command_index < len(words) and words[command_index].startswith("+"):
+        command_index += 1
+    if (command_index < len(words) and words[command_index].startswith("-")
+            and "clean" in words[command_index + 1:]):
+        raise RuntimeError("global Cargo options before clean are unsupported for protected clean")
+    if command_index >= len(words) or words[command_index] != "clean":
+        return None
+    return words, command_index, launcher
 
+
+def _cargo_target_directory(
+    words: list[str], command_index: int, launcher: list[str], root: Path, *, metadata_output: dict[str, object] | None = None,
+) -> Path:
+    options = words[command_index + 1:]
     target_value = os.environ.get("CARGO_TARGET_DIR")
-    target = Path(target_value) if target_value is not None else root / "target"
-    for index, argument in enumerate(words[2:]):
+    explicit_target: str | None = None
+    metadata_options: list[str] = []
+    has_manifest_path = False
+    index = 0
+    while index < len(options):
+        argument = options[index]
         if argument == "--target-dir":
-            if index + 3 >= len(words):
+            if index + 1 >= len(options):
                 raise RuntimeError("cargo clean --target-dir requires a path")
-            target = Path(words[index + 3])
+            explicit_target = options[index + 1]
+            index += 2
         elif argument.startswith("--target-dir="):
-            target = Path(argument.partition("=")[2])
+            explicit_target = argument.partition("=")[2]
+            index += 1
+        elif argument == "--config":
+            if index + 1 >= len(options):
+                raise RuntimeError("cargo clean --config requires a value")
+            value = options[index + 1]
+            _cargo_config_target(value)
+            metadata_options.extend(("--config", value))
+            index += 2
+        elif argument.startswith("--config="):
+            value = argument.partition("=")[2]
+            _cargo_config_target(value)
+            metadata_options.extend(("--config", value))
+            index += 1
+        elif argument == "--manifest-path":
+            if index + 1 >= len(options):
+                raise RuntimeError("cargo clean --manifest-path requires a path")
+            metadata_options.extend(("--manifest-path", options[index + 1]))
+            has_manifest_path = True
+            index += 2
+        elif argument.startswith("--manifest-path="):
+            metadata_options.extend(("--manifest-path", argument.partition("=")[2]))
+            has_manifest_path = True
+            index += 1
+        else:
+            index += 1
+
+    if explicit_target is not None and metadata_output is None:
+        target_value = explicit_target
+    elif explicit_target is not None or target_value is None or metadata_output is not None:
+        metadata_environment = None
+        if explicit_target is not None:
+            explicit_path = Path(explicit_target)
+            if not explicit_path.is_absolute():
+                explicit_path = root / explicit_path
+            metadata_environment = os.environ.copy()
+            metadata_environment["CARGO_TARGET_DIR"] = str(explicit_path.resolve())
+        metadata = subprocess.run(
+            [*launcher, *words[:command_index], "metadata", "--offline", "--no-deps", "--format-version", "1",
+             *metadata_options,
+             *([] if has_manifest_path else ["--manifest-path", str(root / "Cargo.toml")])],
+            cwd=root,
+            check=False,
+            capture_output=True,
+            text=True,
+            **({"env": metadata_environment} if metadata_environment is not None else {}),
+        )
+        if metadata.returncode != 0:
+            raise RuntimeError("cargo metadata failed while resolving target")
+        try:
+            metadata_value = json.loads(metadata.stdout)
+            target_value = metadata_value["target_directory"]
+            if metadata_output is not None:
+                metadata_output.clear()
+                metadata_output.update(metadata_value)
+        except (KeyError, TypeError, json.JSONDecodeError) as error:
+            raise RuntimeError("cargo metadata returned no target directory") from error
+        if not isinstance(target_value, str) or not target_value:
+            raise RuntimeError("cargo metadata returned an invalid target directory")
+
+    target = Path(target_value)
     if not target.is_absolute():
         target = root / target
     target = target.resolve()
-    if _is_dev_profile_clean(words[2:]) and not (target / "debug").is_symlink():
+    if _is_dev_profile_clean(words[command_index + 1:]) and not (target / "debug").is_symlink():
         target /= "debug"
     return target.resolve()
+
+
+def _cargo_clean_target(command_arguments: list[str], root: Path) -> Path | None:
+    parsed = _cargo_words(command_arguments)
+    if parsed is None:
+        return None
+    words, command_index, launcher = parsed
+    return _cargo_target_directory(words, command_index, launcher, root)
+
+
+def _cargo_clean_roots(command_arguments: list[str], root: Path) -> tuple[Path, Path] | None:
+    parsed = _cargo_words(command_arguments)
+    if parsed is None:
+        return None
+    words, command_index, launcher = parsed
+    metadata: dict[str, object] = {}
+    target = _cargo_target_directory(words, command_index, launcher, root, metadata_output=metadata)
+    target_base = Path(str(metadata["target_directory"])).resolve()
+    build_value = metadata.get("build_directory", str(target))
+    if not isinstance(build_value, str) or not build_value:
+        raise RuntimeError("cargo metadata returned an invalid build directory")
+    build = Path(build_value)
+    if not build.is_absolute():
+        build = root / build
+    build = build.resolve()
+    if build == target_base:
+        build = target
+    return target, build
 
 
 def _is_dev_profile_clean(options: list[str]) -> bool:
@@ -83,9 +200,9 @@ def _is_dev_profile_clean(options: list[str]) -> bool:
     index = 0
     while index < len(options):
         option = options[index]
-        if option == "--target-dir":
+        if option in ("--target-dir", "--config", "--manifest-path"):
             index += 2
-        elif option.startswith("--target-dir="):
+        elif option.startswith(("--target-dir=", "--config=", "--manifest-path=")):
             index += 1
         else:
             selectors.append(option)
@@ -94,13 +211,15 @@ def _is_dev_profile_clean(options: list[str]) -> bool:
 
 
 def _is_scoped_package_clean(command_arguments: list[str]) -> bool:
-    _unwrap_cargo = _capacity_guard()._unwrap_cargo
-
-    words = _unwrap_cargo(command_arguments[1:])
-    if len(words) != 8 or words[0] != "cargo" or words[1:4] != ["clean", "--profile", "dev"]:
+    parsed = _cargo_words(command_arguments)
+    if parsed is None:
         return False
-    return (words[4] == words[6] == "-p"
-            and {words[5], words[7]} == {"katana-render-runtime", "katana-render-runtime-assets"})
+    words, command_index, _launcher = parsed
+    options = words[command_index + 1:]
+    if len(options) != 6 or options[:2] != ["--profile", "dev"]:
+        return False
+    return (options[2] == options[4] == "-p"
+            and {options[3], options[5]} == {"katana-render-runtime", "katana-render-runtime-assets"})
 
 
 def _stable_clean_path(path: Path) -> os.stat_result:
@@ -180,20 +299,23 @@ def _validate_package_clean_plan(command_arguments: list[str], root: Path, refer
 def _protected_clean_reference(command_arguments: list[str], root: Path) -> Path | None:
     collect_protected_references = _capacity_guard().collect_protected_references
 
-    target = _cargo_clean_target(command_arguments, root)
-    if target is None:
-        return None
     references = collect_protected_references(
         [], os.environ.get("CARGO_CAPACITY_PROTECTED_REFS"),
     )
+    if _cargo_words(command_arguments) is None:
+        return None
     if _is_scoped_package_clean(command_arguments):
         _validate_package_clean_plan(command_arguments, root.resolve(strict=True), references)
         return None
     if not references:
         return None
+    roots = _cargo_clean_roots(command_arguments, root)
+    if roots is None:
+        return None
+    target, build = roots
     for reference in references:
         path = Path(reference).resolve()
-        if path == target or path.is_relative_to(target):
+        if any(path == candidate or path.is_relative_to(candidate) for candidate in (target, build)):
             return path
     return None
 
