@@ -75,6 +75,11 @@ pub(super) const CASES: &[(&str, &str, &str)] = &[
         "backend-runtime-path:resource-errors",
     ),
     (
+        "format!(\n            \"MathJax runtime asset could not be read: {}: {error}\",\n            self.runtime_path.display()\n        )",
+        "format!(\n            \"MathJax runtime asset could not be read: {}: {error}\",\n            self.runtime_path.display()\n        );",
+        "backend-runtime-path:resource-errors",
+    ),
+    (
         "return format!(\n                \"MathJax runtime asset is not installed: {}\",\n                self.runtime_path.display()\n            );",
         "return self.runtime_path.display().to_string();",
         "backend-runtime-path:resource-errors",

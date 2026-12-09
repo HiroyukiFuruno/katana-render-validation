@@ -29,7 +29,7 @@ pub(super) fn inspect_backend_path(
     inspect_backend_trait_route(&sources[path].ast, path, facts)?;
     let caller = method(&sources[path].ast, "MathJaxRenderer", "render_block")?;
     require_backend_runtime_path(&caller.block)?;
-    resource_route::require_resource_methods(&sources[path].ast)?;
+    resource_route::require_resource_methods(&sources[path].ast, &sources[RUST_INPUTS[0]].ast)?;
     record_fact(facts, "backend-runtime-path", path, caller.span());
     Ok(())
 }

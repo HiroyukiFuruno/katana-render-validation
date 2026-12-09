@@ -11,6 +11,7 @@ pub(super) fn require_resolver_body(block: &syn::Block) -> Result<(), String> {
     if !matches!(kind.cond.as_ref(), syn::Expr::Binary(value)
         if matches!(value.op, syn::BinOp::Ne(_)) && ident(&value.left, "kind")
             && ident(&value.right, "DiagramKind::MathJax")
+        && kind.else_branch.is_none()
         && matches!(&kind.then_branch.stmts[..], [syn::Stmt::Expr(syn::Expr::Return(value), _)] if value.expr.as_deref().is_some_and(|value| call_expr_path(value, "Err", &["RenderError::UnsupportedKind"]))))
     {
         return Err("runtime-path-resolver:split-kind".into());
@@ -130,7 +131,7 @@ fn require_split_renderer(expression: &syn::Expr) -> Result<(), String> {
         .stmts
         .first()
         .and_then(|s| match s {
-            syn::Stmt::Expr(e, _) => Some(e),
+            syn::Stmt::Expr(e, None) => Some(e),
             _ => None,
         })
         .ok_or("runtime-path-resolver:split-renderer")?;
@@ -138,11 +139,10 @@ fn require_split_renderer(expression: &syn::Expr) -> Result<(), String> {
         .else_branch
         .as_ref()
         .and_then(|(_, e)| match e.as_ref() {
-            syn::Expr::Block(b) => b.block.stmts.first(),
-            _ => None,
-        })
-        .and_then(|s| match s {
-            syn::Stmt::Expr(e, _) => Some(e),
+            syn::Expr::Block(b) => match b.block.stmts.as_slice() {
+                [syn::Stmt::Expr(expression, None)] => Some(expression),
+                _ => None,
+            },
             _ => None,
         })
         .ok_or("runtime-path-resolver:split-renderer")?;
@@ -247,6 +247,72 @@ mod tests {
         assert_eq!(
             require_resolver_body(&source).err().as_deref(),
             Some("runtime-path-resolver:split-bundled")
+        );
+    }
+
+    #[test]
+    fn split_resolver_rejects_kind_else_branch() {
+        let mut source = baseline();
+        let syn::Stmt::Expr(syn::Expr::If(kind), _) = &mut source.stmts[0] else {
+            panic!("expected kind guard");
+        };
+        let extra: syn::ExprIf =
+            syn::parse_str("if true { return Err(RenderError::UnsupportedKind); } else { None }")
+                .expect("synthetic else parses");
+        kind.else_branch = extra.else_branch;
+        assert_eq!(
+            require_resolver_body(&source).err().as_deref(),
+            Some("runtime-path-resolver:split-kind")
+        );
+    }
+
+    #[test]
+    fn split_resolver_rejects_semicolonized_renderer_tail() {
+        let mut source = baseline();
+        let syn::Stmt::Local(local) = &mut source.stmts[4] else {
+            panic!("expected renderer local");
+        };
+        let Some(init) = &mut local.init else {
+            panic!("expected renderer initializer");
+        };
+        let syn::Expr::If(renderer) = init.expr.as_mut() else {
+            panic!("expected renderer branch");
+        };
+        let syn::Stmt::Expr(_, semi) = &mut renderer.then_branch.stmts[0] else {
+            panic!("expected bundled renderer tail");
+        };
+        *semi = Some(syn::token::Semi::default());
+        assert_eq!(
+            require_resolver_body(&source).err().as_deref(),
+            Some("runtime-path-resolver:split-renderer")
+        );
+    }
+
+    #[test]
+    fn split_resolver_rejects_semicolonized_external_renderer_tail() {
+        let mut source = baseline();
+        let syn::Stmt::Local(local) = &mut source.stmts[4] else {
+            panic!("expected renderer local");
+        };
+        let Some(init) = &mut local.init else {
+            panic!("expected renderer initializer");
+        };
+        let syn::Expr::If(renderer) = init.expr.as_mut() else {
+            panic!("expected renderer branch");
+        };
+        let Some((_, expression)) = renderer.else_branch.as_mut() else {
+            panic!("expected external renderer branch");
+        };
+        let syn::Expr::Block(other) = expression.as_mut() else {
+            panic!("expected external renderer block");
+        };
+        let syn::Stmt::Expr(_, semi) = &mut other.block.stmts[0] else {
+            panic!("expected external renderer tail");
+        };
+        *semi = Some(syn::token::Semi::default());
+        assert_eq!(
+            require_resolver_body(&source).err().as_deref(),
+            Some("runtime-path-resolver:split-renderer")
         );
     }
 }

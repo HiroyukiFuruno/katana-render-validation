@@ -51,6 +51,11 @@ const BACKEND_ROUTE_MUTATIONS: &[(&str, &str, &str)] = &[
         "backend-runtime-path:resource-errors",
     ),
     (
+        "if error.kind() == std::io::ErrorKind::NotFound {\n            return format!(\n                \"MathJax runtime asset is not installed: {}\",\n                self.runtime_path.display()\n            );\n        }",
+        "if error.kind() == std::io::ErrorKind::NotFound {\n            return format!(\n                \"MathJax runtime asset is not installed: {}\",\n                self.runtime_path.display()\n            );\n        } else {\n            return format!(\n                \"MathJax runtime asset is not installed: {}\",\n                self.runtime_path.display()\n            );\n        }",
+        "backend-runtime-path:resource-errors",
+    ),
+    (
         "MathJax runtime asset is not installed: {}",
         "MathJax runtime asset is unavailable: {}",
         "backend-runtime-path:resource-errors",
