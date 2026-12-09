@@ -68,3 +68,8 @@ class InstalledOwnerCoverageTests(unittest.TestCase):
             receipt = run(sys.executable, str(release / "native_coverage_result_cli.py"),
                           *owner, "local-validate", "--producer", "root")
             self.assertIs(json.loads(receipt)["valid"], True)
+            wrong_owner = [sys.executable, str(release / "native_coverage_result_cli.py"),
+                           "--repo", str(root), "--owner", "js", "local-validate", "--producer", "root"]
+            rejected = subprocess.run(wrong_owner, cwd=root, env=env, text=True, capture_output=True)
+            self.assertEqual(rejected.returncode, 1)
+            self.assertEqual(json.loads(rejected.stdout)["failure"], "invalid-collection")

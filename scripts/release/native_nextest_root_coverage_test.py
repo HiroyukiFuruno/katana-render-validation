@@ -4,6 +4,7 @@ import json
 import io
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -19,12 +20,29 @@ import native_nextest_root_coverage as root_coverage
 
 class RootCoverageCommandTests(unittest.TestCase):
     def test_installed_runner_uses_its_own_pinned_nextest_config(self) -> None:
-        repo = Path("/owners/katana-svg-engine")
-        installed = repo / "node_modules/katana-render-validation/scripts/release"
-        with patch.object(commands, "__file__", str(installed / "native_nextest_coverage_commands.py")):
-            argv = commands.nextest_arguments(repo, "2", None)
-            self.assertEqual(commands.root_coverage_ignore_regex(repo), "^$")
-        self.assertEqual(argv[argv.index("--user-config-file") + 1], str(installed / "nextest-local-user.toml"))
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory).resolve()
+            installed = repo / "node_modules/katana-render-validation/scripts/release"
+            (repo / "Cargo.toml").write_text('[package]\nname = "katana-svg-engine"\n', encoding="utf8")
+            with patch.object(commands, "__file__", str(installed / "native_nextest_coverage_commands.py")):
+                argv = commands.nextest_arguments(repo, "2", None)
+                self.assertEqual(commands.root_coverage_ignore_regex(repo), "^$")
+            self.assertEqual(argv[argv.index("--user-config-file") + 1], str(installed / "nextest-local-user.toml"))
+
+    def test_installed_js_owner_retains_only_its_own_private_v8_exclusion(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory).resolve()
+            installed = repo / "node_modules/katana-render-validation/scripts/release"
+            (repo / "Cargo.toml").write_text('[package]\nname = "katana-js-runtime"\n', encoding="utf8")
+            with patch.object(commands, "__file__", str(installed / "native_nextest_coverage_commands.py")):
+                pattern = re.compile(commands.root_coverage_ignore_regex(repo))
+                portable = commands.root_coverage_ignore_regex(repo, manifest_root=Path("<REPO>"))
+            self.assertRegex(str(repo / "vendor/private-v8/src/lib.rs"), pattern)
+            self.assertRegex(str(repo / "src/../vendor/private-v8/src/lib.rs"), pattern)
+            self.assertNotRegex(str(repo / "src/v8_script.rs"), pattern)
+            self.assertNotRegex(str(repo / "vendor/private-v8/src/lib.txt"), pattern)
+            self.assertIn("<REPO>", portable)
+            self.assertNotIn(str(repo), portable)
 
     def test_installed_runner_requires_the_matching_owner(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

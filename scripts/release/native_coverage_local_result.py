@@ -19,6 +19,7 @@ from typing import cast
 
 import native_coverage_result as coverage_result
 import native_coverage_local_anchor as local_anchor
+from native_nextest_coverage_commands import OWNER_PACKAGES
 
 
 KEY_SCHEMA = "krr-native-local-coverage-key-v2"
@@ -61,8 +62,8 @@ class LocalCoverageError(ValueError):
     """Raised when a local coverage producer receipt cannot be trusted."""
 
 
-STANDALONE_SOURCE_OWNERS = ("plantuml", "svg")
-SOURCE_OWNERS = ("mermaid", "html", *STANDALONE_SOURCE_OWNERS)
+SOURCE_OWNERS = tuple(OWNER_PACKAGES)
+STANDALONE_SOURCE_OWNERS = tuple(owner for owner in SOURCE_OWNERS if owner not in {"mermaid", "html"})
 _SOURCE_OWNER: ContextVar[str] = ContextVar(
     "native_coverage_source_owner", default="mermaid"
 )
@@ -687,7 +688,14 @@ def local_collect_finish(repo: Path, producer: str, producer_exit: int) -> JsonO
 def local_validate(repo: Path, producer: str) -> JsonObject:
     _ensure_report_directory(repo)
     receipt, identity = _authenticated_collection(repo, producer)
-    coverage_result.validate_collection_policy(receipt["domains"], _producer_domains(producer))
+    try:
+        coverage_result.validate_collection_policy(receipt["domains"], _producer_domains(producer))
+    except coverage_result.CoveragePolicyError as error:
+        if producer == "root":
+            diagnostic = coverage_result.authenticated_root_diagnostic(repo, receipt["domains"])
+            if diagnostic:
+                raise coverage_result.CoveragePolicyError(f"{error}. {diagnostic}") from error
+        raise
     return {"schema": COLLECTION_RECEIPT_SCHEMA, "valid": True,
             "cacheable": identity["cacheable"], "producer": producer}
 

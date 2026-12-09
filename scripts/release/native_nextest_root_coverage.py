@@ -13,14 +13,15 @@ import shlex
 import subprocess
 import sys
 import time
-import tomllib
 from typing import cast
 import uuid
 
 import native_coverage_local_anchor as anchor
 import native_coverage_local_result as local
 from native_coverage_result import _tracked_rust_source_paths
-from native_nextest_coverage_commands import REPORT_DIRECTORY, clean_arguments, nextest_arguments, report_arguments
+from native_nextest_coverage_commands import (
+    OWNER_PACKAGES, REPORT_DIRECTORY, clean_arguments, nextest_arguments, owner_package_name, report_arguments,
+)
 import native_nextest_retry_artifacts as artifacts
 import native_nextest_retry_checkpoint as checkpoint
 
@@ -292,13 +293,9 @@ def main() -> int:
     try:
         script = Path(__file__).resolve()
         if repo != script.parents[2]:
-            packages = {"html": "katana-render-html", "mermaid": "katana-render-mermaid",
-                        "plantuml": "katana-render-plantuml", "svg": "katana-svg-engine"}
             if args.owner is None or _installed_validation(repo) is None:
                 parser.error("--repo and --owner must identify the checkout using this installed validation package")
-            manifest = tomllib.loads((repo / "Cargo.toml").read_text(encoding="utf8"))
-            package = manifest.get("package")
-            if not isinstance(package, dict) or package.get("name") != packages[args.owner]:
+            if owner_package_name(repo) != OWNER_PACKAGES[args.owner]:
                 parser.error("Cargo package differs from the selected coverage owner")
         with local.source_manifest_owner(args.owner or "mermaid"):
             return run_root(repo)

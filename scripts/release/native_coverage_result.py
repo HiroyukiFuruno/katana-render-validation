@@ -19,7 +19,6 @@ from typing import cast
 
 from native_nextest_coverage_commands import (
     ROOT_TEST_ONLY_SHA256, nextest_arguments, nextest_user_config, report_arguments, root_coverage_ignore_regex,
-    standalone_owner_coverage,
 )
 
 
@@ -311,8 +310,9 @@ def _domain_command(root: Path, domain: str, report_name: str, threads: str) -> 
     manifest_argv = list(argv)
     if domain == "root":
         manifest_argv[manifest_argv.index("--output-path") + 1] = f"{REPORT_DIRECTORY}/{report_name}"
-        if not standalone_owner_coverage(root):
-            manifest_argv[manifest_argv.index("--ignore-filename-regex") + 1] = root_coverage_ignore_regex(Path("<REPO>"))
+        manifest_argv[manifest_argv.index("--ignore-filename-regex") + 1] = root_coverage_ignore_regex(
+            root, manifest_root=Path("<REPO>"),
+        )
     record: JsonObject = {
         "guardDomain": domain, "justTarget": just_target, "argv": manifest_argv,
         "selectedTarget": str(selected.relative_to(root)),
@@ -385,9 +385,9 @@ def _tracked_rust_source_paths(root: Path) -> frozenset[Path]:
     )
 
 
-def _root_uncovered_source_summary(root: Path, report: object) -> str | None:
+def _root_uncovered_source_summary(root: Path, report: object, *, include_regions: bool = False) -> str | None:
     tracked = _tracked_rust_source_paths(root)
-    uncovered: dict[Path, tuple[int, int]] = {}
+    uncovered: dict[Path, tuple[int, int, tuple[int, ...]]] = {}
     export = _object(report, "root llvm-cov report")
     for item in _array(export.get("data"), "root report data"):
         data = _object(item, "root report mapping")
@@ -412,14 +412,38 @@ def _root_uncovered_source_summary(root: Path, report: object) -> str | None:
             covered = lines.get("covered")
             if type(count) is not int or type(covered) is not int or count <= covered or covered < 0:
                 continue
-            uncovered[relative] = (count, covered)
+            starts: tuple[int, ...] = ()
+            if include_regions:
+                segments = _array(file.get("segments"), "root coverage source segments")
+                starts = tuple(sorted({
+                    item[0]
+                    for item in segments
+                    if isinstance(item, list) and len(item) == 6 and type(item[0]) is int
+                    and item[2] == 0 and item[3] is True and item[4] is True and item[5] is False
+                }))
+            uncovered[relative] = (count, covered, starts)
     if not uncovered:
         return None
-    entries = ", ".join(
-        f"{path.as_posix()} {covered}/{count} ({count - covered} uncovered)"
-        for path, (count, covered) in sorted(uncovered.items())
-    )
-    return f"uncovered tracked Rust sources: {entries}"
+    entries = []
+    for path, (count, covered, starts) in sorted(uncovered.items()):
+        entry = f"{path.as_posix()} {covered}/{count} ({count - covered} uncovered)"
+        if starts:
+            shown = ", ".join(str(line) for line in starts[:20])
+            remaining = f", +{len(starts) - 20} more" if len(starts) > 20 else ""
+            entry += f"; zero-count regions starting on lines {shown}{remaining}"
+        entries.append(entry)
+    return "uncovered tracked Rust sources: " + ", ".join(entries)
+
+
+def authenticated_root_diagnostic(root: Path, rows: object) -> str | None:
+    row = _object(_array(rows, "collection domains")[0], "root collection result")
+    try:
+        raw = _read_repo_file(root, f"{REPORT_DIRECTORY}/root.json")
+    except (OSError, CoverageResultError):
+        return None
+    if row.get("reportName") != "root.json" or row.get("bytes") != len(raw) or row.get("sha256") != _sha256(raw):
+        return None
+    return _root_uncovered_source_summary(root, json.loads(raw), include_regions=True)
 
 
 def _report_record(root: Path, domain: str, threads: str, *, collection: bool = False) -> JsonObject:
