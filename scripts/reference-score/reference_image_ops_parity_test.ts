@@ -41,17 +41,28 @@ function pair(root: string) {
   return { slug: "01-parity", officialPath, katanaPath, officialSvgPath: officialPath, katanaSvgPath: katanaPath };
 }
 
+function candidateImageOps(root: string, crop: string | null) {
+  const cropRect = crop === null ? null : new CandidateCropRect(12, 8, 136, 104);
+  const candidate = new CandidateMagickOps(path.join(root, "candidate"), cropRect, "dark");
+  candidate.prepare();
+  return candidate;
+}
+
+function imageScorer(candidate: CandidateMagickOps) {
+  return new ReferenceScorer(candidate, {
+    thresholdFor: (slug) => ({ slug, minScore: 100, reason: "" }),
+  }, () => true);
+}
+
 for (const crop of [null, "partial-crop"]) {
   test(`reference image ops preserves legacy output and four metrics (${crop ?? "no-crop"})`, () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "reference-score-parity-"));
     try {
       const input = pair(root);
       const legacyOutput = path.join(root, "legacy");
-      const candidateOutput = path.join(root, "candidate");
       const legacy = new LegacyMagickOps(legacyOutput, crop === null ? null : new LegacyCropRect(12, 8, 136, 104), "dark");
-      const candidate = new CandidateMagickOps(candidateOutput, crop === null ? null : new CandidateCropRect(12, 8, 136, 104), "dark");
+      const candidate = candidateImageOps(root, crop);
       legacy.prepare();
-      candidate.prepare();
       const legacyPair = legacy.renderPair(input);
       const candidatePair = candidate.renderPair(input);
       expect(legacy.imageSize(legacyPair.officialCanvasPath)).toEqual(candidate.imageSize(candidatePair.officialCanvasPath));
@@ -59,9 +70,7 @@ for (const crop of [null, "partial-crop"]) {
       expect(legacy.imageSize(legacyPair.officialContentPath)).toEqual(candidate.imageSize(candidatePair.officialContentPath));
       expect(legacy.imageSize(legacyPair.katanaContentPath)).toEqual(candidate.imageSize(candidatePair.katanaContentPath));
       const legacyMetrics = metrics(legacy, legacyPair);
-      const scorer = new ReferenceScorer(candidate, {
-        thresholdFor: (slug) => ({ slug, minScore: 100, reason: "" }),
-      }, () => true);
+      const scorer = imageScorer(candidate);
       const [score] = scorer.score([candidatePair]);
       expect(legacyMetrics.every((value) => value < 100)).toBe(true);
       expect([
@@ -69,7 +78,17 @@ for (const crop of [null, "partial-crop"]) {
       ]).toEqual(legacyMetrics);
       expect(score.score).toBe(Math.min(...legacyMetrics));
       expect(score.passed).toBe(false);
-      expect(() => scorer.score([candidatePair], new Map(), true)).toThrow(
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test(`reference image ops rejects missing paint evidence (${crop ?? "no-crop"})`, () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "reference-score-paint-evidence-"));
+    try {
+      const candidate = candidateImageOps(root, crop);
+      const candidatePair = candidate.renderPair(pair(root));
+      expect(() => imageScorer(candidate).score([candidatePair], new Map(), true)).toThrow(
         "Paint-projected reference evidence is required for 01-parity",
       );
     } finally {
