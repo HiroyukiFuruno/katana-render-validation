@@ -1,0 +1,61 @@
+name: Local macOS evidence fixtures
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  fixture-tests:
+    name: Local macOS evidence fixtures (${{ matrix.platform }})
+    if: github.event_name == 'push' || github.event.pull_request.draft == false
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: Linux x64
+          - os: macos-latest
+            platform: macOS arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout validation candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Checkout fixed KRR fixture source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: HiroyukiFuruno/katana-render-runtime
+          ref: 805d199265c015b515af11f3e5db640a59203d04
+          path: .krr-macos-baseline
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/workflows/test-and-build.yml
+            /.github/workflows/release-preflight.yml
+            /.github/workflows/release.yml
+            /.github/workflows/release-publish-retry.yml
+            /scripts/release/verify_ci_quality_evidence.py
+            /scripts/release/html_fidelity_policy.py
+
+      - name: Fetch the pinned historical workflow and its parent
+        working-directory: .krr-macos-baseline
+        run: git fetch --no-tags --depth=2 origin b62e80f27b40f669b6c0497db28130da4d06eaab
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Run frozen macOS evidence fixtures
+        env:
+          KATANA_VALIDATION_BASELINE: ${{ github.workspace }}/.krr-macos-baseline
+        run: >-
+          python3 -B scripts/release/run_local_macos_evidence_fixtures.py
