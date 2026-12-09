@@ -49,8 +49,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: '1.100.1'
+          components: clippy
       - name: Verify shared capacity and protected source contracts
         env:
+          __CARGO_TEMPORARY_BUILD_DIR_NEW_LAYOUT_OPT_OUT: '1'
+          RUSTFLAGS: '-D warnings'
           KATANA_CAPACITY_BASELINE: ${{ github.workspace }}/.krr-capacity-baseline
           PYTHONPATH: ${{ github.workspace }}/scripts/build:${{ github.workspace }}/scripts/release:${{ github.workspace }}/.krr-capacity-baseline/scripts/build
         run: python3 -B -m unittest discover -s scripts/build -p 'cargo_capacity_guard*_test.py' -v
