@@ -150,6 +150,11 @@ const SHARED_REALM_COMPILER_MUTATIONS: &[(&str, &str, &str)] = &[
         "ScriptCompiler::compile_with_origin(scope, other_source, origin_name)",
         "v8-compile-order",
     ),
+    (
+        "let value = script.run(scope).ok_or_else(|| exception_message(scope))?;",
+        "let value = other_script.run(scope).ok_or_else(|| exception_message(scope))?;",
+        "v8-compile-order",
+    ),
 ];
 
 #[test]

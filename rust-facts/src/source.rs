@@ -6,6 +6,9 @@ mod path;
 use path::SourcePath;
 
 pub(super) const RESOURCE_BYTES_INPUT_INDEX: usize = 12;
+pub(super) const MATHJAX_SPLIT_EXECUTION_INPUT: &str = "katana-js-runtime/src/script_execution.rs";
+pub(super) const MATHJAX_SPLIT_WRAPPER_INPUT: &str =
+    "katana-render-mathjax/src/markdown/runtime_resource_loader.rs";
 
 pub(super) const RUST_INPUTS: &[&str] = &[
     "crates/katana-render-runtime/src/markdown/mathjax_renderer/mod.rs",

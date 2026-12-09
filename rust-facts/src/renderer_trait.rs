@@ -18,6 +18,8 @@ mod loaded_call;
 
 #[path = "renderer_resource_route.rs"]
 mod resource_route;
+#[path = "renderer_split_output.rs"]
+mod split_output;
 
 pub(super) fn inspect_backend_path(
     sources: &BTreeMap<&str, Source>,
@@ -27,7 +29,7 @@ pub(super) fn inspect_backend_path(
     inspect_backend_trait_route(&sources[path].ast, path, facts)?;
     let caller = method(&sources[path].ast, "MathJaxRenderer", "render_block")?;
     require_backend_runtime_path(&caller.block)?;
-    resource_route::require_resource_methods(&sources[path].ast)?;
+    resource_route::require_resource_methods(&sources[path].ast, &sources[RUST_INPUTS[0]].ast)?;
     record_fact(facts, "backend-runtime-path", path, caller.span());
     Ok(())
 }
@@ -125,11 +127,19 @@ fn require_render_runtime(block: &syn::Block) -> Result<(), String> {
     let Some(syn::Stmt::Local(runtime)) = block.stmts.get(1) else {
         return Err("backend-runtime-path:render-runtime".into());
     };
+    let expected = if crate::profile::active().is_ok_and(|profile| {
+        profile.source_layout == crate::profile::SourceLayout::Split
+            && profile.package_name == "katana-mathjax-rust-facts"
+    }) {
+        "runtime::mathjax"
+    } else {
+        "RuntimeDescriptor::mathjax"
+    };
     if !matches!(&runtime.pat, syn::Pat::Ident(value) if value.ident == "runtime")
         || !runtime
             .init
             .as_ref()
-            .is_some_and(|init| call_expr_path(&init.expr, "RuntimeDescriptor::mathjax", &[]))
+            .is_some_and(|init| call_expr_path(&init.expr, expected, &[]))
     {
         return Err("backend-runtime-path:render-runtime".into());
     }
@@ -149,10 +159,22 @@ fn require_render_dispatch(block: &syn::Block) -> Result<(), String> {
     let [success, warning] = dispatch.arms.as_slice() else {
         return Err("backend-runtime-path:render-dispatch".into());
     };
+    let split = crate::profile::active().is_ok_and(|profile| {
+        profile.source_layout == crate::profile::SourceLayout::Split
+            && profile.package_name == "katana-mathjax-rust-facts"
+    });
     if !tuple_binding(&success.pat, "Ok", "svg")
-        || !resource_route::OutputGuard::require_bound_success(&success.body)
+        || if split {
+            !split_output::require_bound_success(&success.body)
+        } else {
+            !resource_route::OutputGuard::require_bound_success(&success.body)
+        }
         || !tuple_binding(&warning.pat, "Err", "warning")
-        || !resource_route::OutputGuard::require_bound_warning(&warning.body)
+        || if split {
+            !split_output::require_bound_warning(&warning.body)
+        } else {
+            !resource_route::OutputGuard::require_bound_warning(&warning.body)
+        }
     {
         return Err("backend-runtime-path:render-arm-flow".into());
     }
