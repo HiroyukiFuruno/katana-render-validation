@@ -13,8 +13,10 @@
     "./native-build/managed-cargo-output": "./scripts/native-build/managed-cargo-output.ts",
     "./native-build/managed-json": "./scripts/native-build/managed-json.ts",
     "./native-build/managed-input-schemas": "./scripts/native-build/managed-input-schemas.ts",
+    "./native-build/managed-schema-fields": "./scripts/native-build/managed-schema-fields.ts",
     "./native-build/owned-process": "./scripts/native-build/owned-process.ts",
     "./native-build/raw-fd": "./scripts/native-build/raw-fd.ts",
+    "./native-build/rust-facts-host": "./scripts/native-build/rust-facts-host.ts",
     "./reference-score/*": "./scripts/reference-score/*.ts",
     "./runtime-module-syntax": "./scripts/runtime-module-syntax/runtime_module_syntax.ts",
     "./shared/cli-options": "./scripts/shared/cli-options.ts"
