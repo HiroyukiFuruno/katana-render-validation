@@ -1,0 +1,56 @@
+name: Cargo capacity guard
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  capacity:
+    name: Cargo capacity guard (${{ matrix.platform }})
+    if: github.event_name == 'push' || github.event.pull_request.draft == false
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: Linux x64
+          - os: macos-latest
+            platform: macOS arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: HiroyukiFuruno/katana-render-runtime
+          ref: 805d199265c015b515af11f3e5db640a59203d04
+          path: .krr-capacity-baseline
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /crates/kdr-linter/src/bin/mathjax_consumer_facts/ast_linter_materialization_test_support.rs
+            /crates/kdr-linter/src/bin/mathjax_consumer_facts/bundle_private_ast_tests.rs
+            /crates/kdr-linter/src/bin/mathjax_consumer_facts/default_route_tests.rs
+            /crates/kdr-linter/src/bin/mathjax_consumer_facts/default_materialize_private_ast_tests.rs
+            /crates/kdr-linter/src/bin/mathjax_consumer_facts/macho_noso_tests_private.rs
+            /crates/kdr-linter/src/bin/mathjax_consumer_facts/runtime_dispatch_private_ast_tests.rs
+            /crates/kdr-linter/src/bin/mathjax_consumer_facts/v8_route_test_support.rs
+            /scripts/build/cargo_capacity_guard_native_cli_observation.py
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: '1.100.1'
+      - name: Verify shared capacity and protected source contracts
+        env:
+          KATANA_CAPACITY_BASELINE: ${{ github.workspace }}/.krr-capacity-baseline
+          PYTHONPATH: ${{ github.workspace }}/scripts/build:${{ github.workspace }}/scripts/release:${{ github.workspace }}/.krr-capacity-baseline/scripts/build
+        run: python3 -B -m unittest discover -s scripts/build -p 'cargo_capacity_guard*_test.py' -v
