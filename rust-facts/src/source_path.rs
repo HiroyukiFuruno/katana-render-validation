@@ -1,6 +1,6 @@
 use super::super::canonical_path::CanonicalPath;
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path};
 
 pub(super) struct SourcePath;
 
@@ -9,6 +9,12 @@ impl SourcePath {
         let canonical_root = root
             .canonicalize()
             .map_err(|error| format!("missing-source-root:{error}"))?;
+        if Path::new(relative)
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
+        {
+            return Err(format!("unsafe-source-path:{relative}"));
+        }
         let candidate = crate::profile::resolve(root, relative)?;
         let path = candidate
             .canonicalize()
