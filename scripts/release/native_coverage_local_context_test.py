@@ -17,6 +17,24 @@ import native_coverage_local_context as local_context
 
 
 class LocalCoverageContextTests(unittest.TestCase):
+    def test_relative_path_tool_identity_changes_with_owner_tool_bytes_and_version(self) -> None:
+        with TemporaryDirectory() as directory:
+            repo = Path(directory).resolve()
+            tool = repo / "bin/bun"
+            tool.parent.mkdir()
+            observations: list[tuple[str, str]] = []
+            with patch.dict(os.environ, {"PATH": "bin"}), patch.object(local_context, "_record_macho_closure"):
+                for version in ("2.0.0", "3.0.0"):
+                    tool.write_text(f"#!/bin/sh\nprintf 'bun {version}\\n'\n", encoding="utf-8")
+                    tool.chmod(0o755)
+                    records: dict[str, dict[str, object]] = {}
+                    observed = local_context._record_command("bun", ["bun", "--version"], records, "bun", cwd=repo)
+                    checksum = records[f"tool:bun:{local_context._path_id(tool)}"]["sha256"]
+                    self.assertIsInstance(checksum, str)
+                    observations.append((observed, str(checksum)))
+            self.assertEqual([version for version, _ in observations], ["bun 2.0.0", "bun 3.0.0"])
+            self.assertNotEqual(observations[0][1], observations[1][1])
+
     def test_rust_tool_paths_use_the_target_checkout_for_all_probes(self) -> None:
         with TemporaryDirectory() as directory:
             repo = Path(directory).resolve()

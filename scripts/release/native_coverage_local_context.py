@@ -147,12 +147,12 @@ def _record_command(name: str, version_argv: list[str], records: dict[str, dict[
                     *, cwd: Path | None = None) -> str:
     path = _resolve_tool(name, cwd=cwd)
     _record_file(path, records, f"tool:{role}:{_path_id(path)}")
-    _record_macho_closure(path, records, role)
+    _record_macho_closure(path, records, role, cwd=cwd)
     return _tool_version(version_argv, role, cwd=cwd)
 
 
-def _macho_rpaths(binary: Path) -> list[str]:
-    output = _run(["otool", "-l", str(binary)])
+def _macho_rpaths(binary: Path, *, cwd: Path | None) -> list[str]:
+    output = _run(["otool", "-l", str(binary)], cwd=cwd)
     lines = output.splitlines()
     paths: list[str] = []
     for index, line in enumerate(lines):
@@ -191,7 +191,7 @@ def _resolve_macho_dependency(raw: str, binary: Path, rpaths: list[str]) -> Path
     return None
 
 
-def _record_macho_closure(path: Path, records: dict[str, dict[str, object]], role: str) -> None:
+def _record_macho_closure(path: Path, records: dict[str, dict[str, object]], role: str, *, cwd: Path | None) -> None:
     queue = [path.resolve(strict=True)]
     visited: set[Path] = set()
     while queue:
@@ -199,10 +199,10 @@ def _record_macho_closure(path: Path, records: dict[str, dict[str, object]], rol
         if binary in visited:
             continue
         visited.add(binary)
-        lines = _run(["otool", "-L", str(binary)]).splitlines()
+        lines = _run(["otool", "-L", str(binary)], cwd=cwd).splitlines()
         if not lines:
             raise LocalCoverageContextError("macho_dependency_list_unavailable")
-        rpaths = _macho_rpaths(binary)
+        rpaths = _macho_rpaths(binary, cwd=cwd)
         for line in lines[1:]:
             raw = line.strip().split(" (", 1)[0]
             if not raw:
@@ -226,8 +226,8 @@ def _rust_tool_paths(repo: Path, records: dict[str, dict[str, object]]) -> str:
     cargo = Path(_run(["rustup", "which", "cargo"], cwd=repo)).resolve(strict=True)
     _record_file(rustc, records, f"rustup:rustc:{_path_id(rustc)}")
     _record_file(cargo, records, f"rustup:cargo:{_path_id(cargo)}")
-    _record_macho_closure(rustc, records, "rustc")
-    _record_macho_closure(cargo, records, "cargo")
+    _record_macho_closure(rustc, records, "rustc", cwd=repo)
+    _record_macho_closure(cargo, records, "cargo", cwd=repo)
     sysroot = Path(_run(["rustc", "--print", "sysroot"], cwd=repo)).resolve(strict=True)
     host_line = next((line.removeprefix("host: ") for line in _run(["rustc", "-vV"], cwd=repo).splitlines()
                       if line.startswith("host: ")), "")
@@ -240,7 +240,7 @@ def _rust_tool_paths(repo: Path, records: dict[str, dict[str, object]]) -> str:
         if not candidate.is_file():
             candidate = candidate.with_suffix(".exe")
         _record_file(candidate, records, f"rustup-llvm:{name}:{_path_id(candidate)}")
-        _record_macho_closure(candidate, records, name)
+        _record_macho_closure(candidate, records, name, cwd=repo)
         if name == "llvm-cov":
             version = _llvm_version(candidate, cwd=repo)
             records["llvm-version"] = {"sha256": _sha256(version.encode()), "size": len(version)}
@@ -599,24 +599,24 @@ def _collect_tool_stage(repo: Path, env: Mapping[str, str]) -> tuple[dict[str, s
     tools["cargoLlvmCov"] = _record_command("cargo-llvm-cov", ["cargo", "llvm-cov", "--version"], records, "cargoLlvmCov", cwd=repo)
     tools["cargoNextest"] = _record_command("cargo-nextest", ["cargo", "nextest", "--version"], records, "cargoNextest", cwd=repo)
     tools["llvm"] = ""
-    tools["java"] = _record_command("java", ["java", "-version"], records, "java")
-    tools["bun"] = _record_command("bun", ["bun", "--version"], records, "bun")
-    tools["node"] = _record_command("node", ["node", "--version"], records, "node")
-    tools["python"] = _record_command("python3", ["python3", "--version"], records, "python")
-    tools["graphviz"] = _record_command("dot", ["dot", "-V"], records, "graphviz")
+    tools["java"] = _record_command("java", ["java", "-version"], records, "java", cwd=repo)
+    tools["bun"] = _record_command("bun", ["bun", "--version"], records, "bun", cwd=repo)
+    tools["node"] = _record_command("node", ["node", "--version"], records, "node", cwd=repo)
+    tools["python"] = _record_command("python3", ["python3", "--version"], records, "python", cwd=repo)
+    tools["graphviz"] = _record_command("dot", ["dot", "-V"], records, "graphviz", cwd=repo)
     tools["plantuml"] = _record_plantuml(repo, records, env)
     tools["llvm"] = _rust_tool_paths(repo, records)
     system_profiler = Path("/usr/sbin/system_profiler")
     _record_file(system_profiler, records, "tool:system-profiler")
-    _record_macho_closure(system_profiler, records, "system-profiler")
-    java_home = Path(_run(["/usr/libexec/java_home"])).resolve(strict=True)
+    _record_macho_closure(system_profiler, records, "system-profiler", cwd=repo)
+    java_home = Path(_run(["/usr/libexec/java_home"], cwd=repo)).resolve(strict=True)
     java_home_tool = Path("/usr/libexec/java_home")
     _record_file(java_home_tool, records, "tool:java-home")
     for relative in ("release", "lib/modules", "lib/server/libjvm.dylib"):
         runtime_file = java_home / relative
         _record_file(runtime_file, records, f"java-runtime:{relative}")
         if relative.endswith(".dylib"):
-            _record_macho_closure(runtime_file, records, "java-runtime")
+            _record_macho_closure(runtime_file, records, "java-runtime", cwd=repo)
     for base in (repo, *repo.parents):
         for relative in (".cargo/config", ".cargo/config.toml", "rust-toolchain", "rust-toolchain.toml"):
             candidate = base / relative
@@ -687,8 +687,8 @@ def _collect(repo: Path, env: Mapping[str, str], profile: dict[str, object] | No
     tools, records, cargo_profile, stage_timings = _collect_stages(repo, env)
     environment_sha = _record_environment(env)
     host = {
-        "os": "macOS", "productVersion": _run(["sw_vers", "-productVersion"]),
-        "buildVersion": _run(["sw_vers", "-buildVersion"]), "architecture": platform.machine(),
+        "os": "macOS", "productVersion": _run(["sw_vers", "-productVersion"], cwd=repo),
+        "buildVersion": _run(["sw_vers", "-buildVersion"], cwd=repo), "architecture": platform.machine(),
     }
     resources_sha = _sha256(_canonical(records))
     if profile is not None:
