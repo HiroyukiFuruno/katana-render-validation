@@ -24,4 +24,15 @@ jobs:
           bun-version: '1.4.5'
       - run: bun install --frozen-lockfile
       - run: bun run --bun playwright install --with-deps chromium
-      - run: bun test --path-ignore-patterns 'tmp/**' ./scripts/browser/
+      - name: Checkout the original SVG rasterizer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: HiroyukiFuruno/katana-render-runtime
+          ref: fb7a625dce7a411e3731d7cb2198714b27f67a14
+          persist-credentials: false
+          path: .krr-browser-baseline
+          sparse-checkout: scripts/mermaid
+      - name: Test the shared browser and the original rasterizer contract
+        env:
+          KRR_BROWSER_BASELINE: ${{ github.workspace }}/.krr-browser-baseline
+        run: bun test --path-ignore-patterns 'tmp/**' ./scripts/browser/ ./scripts/browser-legacy/
