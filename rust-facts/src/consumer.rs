@@ -18,7 +18,25 @@ pub(super) fn inspect_callers(
     facts: &mut Vec<Value>,
 ) -> Result<(), String> {
     inspect_mathjax_caller(sources, facts)?;
-    super::v8_route::inspect_v8_compile(sources, facts)
+    let profile = super::profile::active()?;
+    if profile.source_layout == super::profile::SourceLayout::Split
+        && profile.package_name == "katana-mathjax-rust-facts"
+    {
+        let path = super::source::MATHJAX_SPLIT_EXECUTION_INPUT;
+        let execution = sources
+            .get(path)
+            .ok_or_else(|| "v8-script:split-input".to_string())?;
+        super::v8_route::inspect_evaluation(execution, path, facts)?;
+        super::v8_compile::inspect_split_compiler_helper(sources, execution, facts)?;
+        super::mermaid_classic_scripts::require_split_realm(
+            &sources[super::source::RUST_INPUTS[5]],
+            &sources[super::source::RUST_INPUTS[7]],
+            execution,
+        )?;
+        Ok(())
+    } else {
+        super::v8_route::inspect_v8_compile(sources, facts)
+    }
 }
 
 fn inspect_mathjax_caller(
@@ -32,15 +50,30 @@ fn inspect_mathjax_caller(
         return Err("read-render-route:statement-count".into());
     }
     loaded_route::require_source_input(&sources[RUST_INPUTS[0]].ast, &sources[path].ast)?;
-    super::call_binding::ResourceLoaderGuard::require_resource_loader(
-        &sources[RUST_INPUTS[RESOURCE_LOADER_INPUT_INDEX]].ast,
-    )?;
+    let loader = &sources[RUST_INPUTS[RESOURCE_LOADER_INPUT_INDEX]].ast;
+    if super::profile::active()?.source_layout == super::profile::SourceLayout::Split {
+        super::call_binding::ResourceLoaderGuard::require_split_resource_loader(loader)?;
+    } else {
+        super::call_binding::ResourceLoaderGuard::require_resource_loader(loader)?;
+    }
     super::call_binding::ResourceLoaderGuard::require_bytes(
         &sources[RUST_INPUTS[super::source::RESOURCE_BYTES_INPUT_INDEX]].ast,
     )?;
     require_request_input(&render.block)?;
     require_script_build(&render.block)?;
-    require_output_render(&render.block)?;
+    let split_mathjax = {
+        let profile = super::profile::active()?;
+        profile.source_layout == super::profile::SourceLayout::Split
+            && profile.package_name == "katana-mathjax-rust-facts"
+    };
+    require_output_render(
+        &render.block,
+        if split_mathjax {
+            "katana_diagram_bridge::DiagramV8Runtime::render"
+        } else {
+            "DiagramV8Runtime::render"
+        },
+    )?;
     require_response_match(&statements[RESPONSE_MATCH_STATEMENT_INDEX])?;
     record_fact(facts, "read-render-route", path, render.span());
     Ok(())
@@ -70,13 +103,8 @@ fn require_script_build(block: &syn::Block) -> Result<(), String> {
     )
 }
 
-fn require_output_render(block: &syn::Block) -> Result<(), String> {
-    require_local_call(
-        block,
-        RENDER_CALL_STATEMENT_INDEX,
-        "output",
-        "DiagramV8Runtime::render",
-    )?;
+fn require_output_render(block: &syn::Block, callee: &str) -> Result<(), String> {
+    require_local_call(block, RENDER_CALL_STATEMENT_INDEX, "output", callee)?;
     require_call_arg(
         local(block, RENDER_CALL_STATEMENT_INDEX)?,
         0,

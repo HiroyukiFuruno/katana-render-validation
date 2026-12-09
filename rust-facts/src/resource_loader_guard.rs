@@ -11,6 +11,39 @@ mod snapshot_guard;
 pub(crate) struct ResourceLoaderGuard;
 
 impl ResourceLoaderGuard {
+    pub(crate) fn require_split_wrapper(file: &syn::File) -> Result<(), String> {
+        let [syn::Item::Use(item)] = file.items.as_slice() else {
+            return Err("resource-loader:wrapper".into());
+        };
+        let syn::Visibility::Public(_) = &item.vis else {
+            return Err("resource-loader:wrapper".into());
+        };
+        let syn::UseTree::Path(root) = &item.tree else {
+            return Err("resource-loader:wrapper".into());
+        };
+        let syn::UseTree::Path(module) = root.tree.as_ref() else {
+            return Err("resource-loader:wrapper".into());
+        };
+        let syn::UseTree::Group(group) = module.tree.as_ref() else {
+            return Err("resource-loader:wrapper".into());
+        };
+        if root.ident != "katana_render_support"
+            || module.ident != "runtime_resource_loader"
+            || group.items.len() != 3
+            || !group
+                .items
+                .iter()
+                .zip(["BundledScript", "LoadedResource", "RuntimeResourceLoader"])
+                .all(|(tree, expected)| {
+                    matches!(tree,
+                syn::UseTree::Name(name) if name.ident == expected)
+                })
+        {
+            return Err("resource-loader:wrapper".into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn require_bytes(file: &syn::File) -> Result<(), String> {
         snapshot_guard::inspect(file)
     }

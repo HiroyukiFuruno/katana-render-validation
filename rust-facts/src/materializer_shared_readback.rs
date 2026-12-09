@@ -1,5 +1,5 @@
 use super::super::materializer::result_types;
-use super::super::source::{ident, method};
+use super::super::source::{ident, method, path_name};
 use super::plain_binding;
 use syn::{Block, Expr, FnArg, Item, Stmt, Type, UseTree};
 
@@ -82,7 +82,7 @@ fn error_string(expression: &Expr) -> bool {
 fn helper_context(file: &syn::File, function: &syn::ImplItemFn) -> Result<(), String> {
     if !function.attrs.is_empty()
         || !signature(&function.sig)
-        || !super::standard_path_binding(file)
+        || (!super::standard_path_binding(file) && !split_qualified_path_binding(file))
         || conflicting_binding(file, true)
     {
         return Err("default-materializer:helper-binding-signature".into());
@@ -106,7 +106,11 @@ fn signature(sig: &syn::Signature) -> bool {
     if !plain_binding(&path.pat, "path")
         || !plain_binding(&callback.pat, "matches")
         || !matches!(path.ty.as_ref(), Type::Reference(value) if value.mutability.is_none()
-            && value.lifetime.is_none() && matches!(value.elem.as_ref(), Type::Path(path) if path.path.is_ident("Path")))
+            && value.lifetime.is_none() && matches!(value.elem.as_ref(), Type::Path(path)
+                if path.path.is_ident("Path") || (super::super::profile::active().is_ok_and(|profile|
+                    profile.source_layout == super::super::profile::SourceLayout::Split
+                        && profile.package_name == "katana-mathjax-rust-facts")
+                    && path_name(&path.path) == "std::path::Path")))
     {
         return false;
     }
@@ -135,6 +139,14 @@ fn callback_signature(value: &Type) -> bool {
         && args.inputs.len() == 1
         && super::byte_slice_argument(&args.inputs[0])
         && result_types(&args.output, "bool", "String")
+}
+
+fn split_qualified_path_binding(file: &syn::File) -> bool {
+    super::super::profile::active().is_ok_and(|profile| {
+        profile.source_layout == super::super::profile::SourceLayout::Split
+            && profile.package_name == "katana-mathjax-rust-facts"
+            && file.items.iter().all(|item| !matches!(item, Item::Use(_)))
+    })
 }
 
 pub(super) fn imports_name(tree: &UseTree, name: &str) -> usize {

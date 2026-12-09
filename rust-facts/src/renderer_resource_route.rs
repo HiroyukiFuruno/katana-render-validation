@@ -1,4 +1,4 @@
-use super::super::source::{call, ident, local, path_name, path_name_from_expr};
+use super::super::source::{call, free_function, ident, local, path_name, path_name_from_expr};
 
 #[path = "renderer_warning_route.rs"]
 mod warning_route;
@@ -39,14 +39,17 @@ fn resource_error_return(body: &syn::Expr) -> bool {
         && super::super::syntax::call_expr_path(&tuple.elems[0], "Err", &["error"])
 }
 
-pub(super) fn require_resource_methods(file: &syn::File) -> Result<(), String> {
+pub(super) fn require_resource_methods(
+    file: &syn::File,
+    renderer_module: &syn::File,
+) -> Result<(), String> {
     let read = super::super::source::method(file, "MathJaxRenderer", "read_resource")?;
     let [syn::Stmt::Expr(syn::Expr::MethodCall(map), _)] = read.block.stmts.as_slice() else {
         return Err("backend-runtime-path:resource-load".into());
     };
     if map.method != "map_err"
         || map.args.len() != 1
-        || !resource_load(&map.receiver)
+        || !resource_load(&map.receiver, renderer_module)
         || !matches!(&map.args[0], syn::Expr::Closure(value) if value.inputs.len() == 1
             && matches!(value.inputs.first(), Some(syn::Pat::Ident(name)) if name.ident == "error")
             && matches!(value.body.as_ref(), syn::Expr::MethodCall(call) if call.method == "resource_error"
@@ -57,16 +60,69 @@ pub(super) fn require_resource_methods(file: &syn::File) -> Result<(), String> {
     require_resource_error(file)
 }
 
-fn resource_load(value: &syn::Expr) -> bool {
+fn resource_load(value: &syn::Expr, file: &syn::File) -> bool {
     let Some(load) = call(value) else {
         return false;
     };
-    path_name_from_expr(&load.func) == "runtime_resource_loader::load"
-        && load.args.len() == 2
-        && ident(&load.args[0], "self.runtime_path")
-        && matches!(&load.args[1], syn::Expr::MethodCall(value) if value.method == "then_some"
-            && ident(&value.receiver, "self.bundled") && value.args.len() == 1
-            && ident(&value.args[0], "BundledResource::MathJax"))
+    if path_name_from_expr(&load.func) != "runtime_resource_loader::load"
+        || load.args.len() != 2
+        || !ident(&load.args[0], "self.runtime_path")
+    {
+        return false;
+    }
+    let Some(bundled) = load.args.get(1).and_then(|value| match value {
+        syn::Expr::MethodCall(value) => Some(value),
+        _ => None,
+    }) else {
+        return false;
+    };
+    if bundled.method != "then_some"
+        || !ident(&bundled.receiver, "self.bundled")
+        || bundled.args.len() != 1
+    {
+        return false;
+    }
+    if crate::profile::active().is_ok_and(|profile| {
+        profile.source_layout == crate::profile::SourceLayout::Split
+            && profile.package_name == "katana-mathjax-rust-facts"
+    }) {
+        return require_split_bundled_script(file, &bundled.args[0]);
+    }
+    ident(&bundled.args[0], "BundledResource::MathJax")
+}
+
+fn require_split_bundled_script(file: &syn::File, value: &syn::Expr) -> bool {
+    if !matches!(value, syn::Expr::Call(call)
+        if path_name_from_expr(&call.func) == "crate::markdown::mathjax_renderer::bundled_script"
+            && call.args.is_empty())
+    {
+        return false;
+    }
+    let Ok(function) = free_function(file, "bundled_script") else {
+        return false;
+    };
+    let syn::ReturnType::Type(_, output) = &function.sig.output else {
+        return false;
+    };
+    let syn::Type::Path(output) = output.as_ref() else {
+        return false;
+    };
+    if !function.sig.inputs.is_empty() || path_name(&output.path) != "BundledScript" {
+        return false;
+    }
+    let [syn::Stmt::Expr(syn::Expr::Closure(callback), None)] = function.block.stmts.as_slice()
+    else {
+        return false;
+    };
+    if callback.capture.is_some() || !callback.inputs.is_empty() {
+        return false;
+    }
+    matches!(callback.body.as_ref(), syn::Expr::Call(call)
+        if path_name_from_expr(&call.func) == "Ok"
+            && call.args.len() == 1
+            && matches!(call.args.first(), Some(syn::Expr::Call(source))
+                if path_name_from_expr(&source.func) == "MathJaxRuntimeScripts::runtime_source"
+                    && source.args.is_empty()))
 }
 
 fn require_resource_error(file: &syn::File) -> Result<(), String> {
@@ -92,7 +148,7 @@ fn require_resource_error_outputs(block: &syn::Block, missing: &syn::Block) -> R
     let [syn::Stmt::Expr(syn::Expr::Return(missing), _)] = missing.stmts.as_slice() else {
         return Err("backend-runtime-path:resource-errors".into());
     };
-    let Some(syn::Stmt::Expr(other, _)) = block.stmts.last() else {
+    let Some(syn::Stmt::Expr(other, None)) = block.stmts.last() else {
         return Err("backend-runtime-path:resource-errors".into());
     };
     if !error_format(missing.expr.as_deref(), true) || !error_format(Some(other), false) {
@@ -175,4 +231,39 @@ pub(super) fn require_render_binding(block: &syn::Block) -> Result<(), String> {
         return Err("backend-runtime-path:render-dispatch".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::require_split_bundled_script;
+
+    fn module_source(callback: &str) -> syn::File {
+        syn::parse_file(&format!(
+            "fn bundled_script() -> BundledScript {{ {callback} }}"
+        ))
+        .expect("synthetic bundled script source parses")
+    }
+
+    fn bundled_call() -> syn::Expr {
+        syn::parse_str("crate::markdown::mathjax_renderer::bundled_script()")
+            .expect("bundled script call parses")
+    }
+
+    #[test]
+    fn split_bundled_script_requires_the_runtime_source_callback() {
+        let source = module_source("|| Ok(MathJaxRuntimeScripts::runtime_source())");
+        assert!(require_split_bundled_script(&source, &bundled_call()));
+    }
+
+    #[test]
+    fn split_bundled_script_rejects_callback_body_variants() {
+        for callback in [
+            "|| Ok(other)",
+            "|| { Ok(MathJaxRuntimeScripts::runtime_source()) }",
+            "|| Ok(OtherRuntimeScripts::runtime_source())",
+        ] {
+            let source = module_source(callback);
+            assert!(!require_split_bundled_script(&source, &bundled_call()));
+        }
+    }
 }
