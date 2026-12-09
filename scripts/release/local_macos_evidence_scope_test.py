@@ -9,6 +9,22 @@ import local_macos_evidence as evidence
 
 
 class RepositoryScopeTest(unittest.TestCase):
+    def test_github_origin_yields_only_the_repository_slug(self) -> None:
+        for origin in (
+            "https://github.com/Owner/repository.git",
+            "ssh://git@github.com:22/Owner/repository.git",
+            "git@github.com:Owner/repository.git",
+        ):
+            with self.subTest(origin=origin):
+                self.assertEqual(evidence.github_repository_from_origin(origin), "Owner/repository")
+        for origin in (
+            "https://example.org/Owner/repository.git",
+            "https://github.com/team/Owner/repository",
+            "git@github.com:Owner/..",
+        ):
+            with self.subTest(origin=origin), self.assertRaises(evidence.EvidenceError):
+                evidence.github_repository_from_origin(origin)
+
     def test_nested_error_and_thread_scopes_restore_without_leak(self) -> None:
         previous_root, previous_workflow = evidence.ROOT, evidence.WORKFLOW
         with tempfile.TemporaryDirectory() as temporary:

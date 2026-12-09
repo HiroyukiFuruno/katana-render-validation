@@ -2252,6 +2252,26 @@ def collect(repository: str, number: int, publish: bool) -> int:
     return 0
 
 
+def github_repository_from_origin(origin: str) -> str:
+    if "://" in origin:
+        remote = parse.urlsplit(origin)
+        if (remote.scheme not in {"https", "http", "ssh", "git"} or remote.hostname != "github.com"
+                or remote.query or remote.fragment):
+            raise EvidenceError("origin must identify a GitHub repository")
+        repository = remote.path.removeprefix("/")
+    else:
+        scp = re.fullmatch(r"(?:[^@/:\s]+@)?github\.com:(.+)", origin, flags=re.IGNORECASE)
+        if scp is None:
+            raise EvidenceError("origin must identify a GitHub repository")
+        repository = scp[1]
+    repository = repository.rstrip("/").removesuffix(".git")
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+", repository) is None:
+        raise EvidenceError("origin must identify a GitHub repository")
+    if repository.rsplit("/", 1)[1] in {".", ".."}:
+        raise EvidenceError("origin must identify a GitHub repository")
+    return repository
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", action="store_true", help="set reuse output from current PR proof")
@@ -2287,7 +2307,7 @@ def main() -> int:
                 return 0
             repository = args.repo
             if not repository:
-                repository = run_git("remote", "get-url", "origin").rstrip("/").removesuffix(".git").rsplit(":", 1)[-1]
+                repository = github_repository_from_origin(run_git("remote", "get-url", "origin"))
             collect(repository, args.pr, args.publish)
             return 0
     except (EvidenceError, OSError, subprocess.CalledProcessError, ValueError) as exc:
