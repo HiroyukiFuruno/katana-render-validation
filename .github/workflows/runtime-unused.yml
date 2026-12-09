@@ -34,7 +34,9 @@ jobs:
       - name: Check the owner-independent import closures
         run: |
           bun build --target bun --outdir "$RUNNER_TEMP/krr-runtime-unused" \
-            scripts/runtime-bundles/runtime-unused-{biome,import-scan,origin,source-map}.ts \
+            scripts/runtime-bundles/runtime-unused-{biome,context,import-scan,origin,source-map}.ts \
             scripts/runtime-bundles/runtime-{source-provenance,fragment-transform}.ts
-      - name: Run the inherited Biome report cases
-        run: bun test ./scripts/runtime-bundles/runtime-unused-biome_test.ts
+      - name: Run the inherited Biome report cases and real context probe
+        run: |
+          bun test ./scripts/runtime-bundles/runtime-unused-biome_test.ts \
+            ./scripts/runtime-bundles/runtime-unused-context_test.ts

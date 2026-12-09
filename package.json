@@ -25,6 +25,7 @@
     "./runtime-module-syntax": "./scripts/runtime-module-syntax/runtime_module_syntax.ts",
     "./shared/cli-options": "./scripts/shared/cli-options.ts",
     "./runtime-unused/biome": "./scripts/runtime-bundles/runtime-unused-biome.ts",
+    "./runtime-unused/context": "./scripts/runtime-bundles/runtime-unused-context.ts",
     "./runtime-unused/fragment-transform": "./scripts/runtime-bundles/runtime-fragment-transform.ts",
     "./runtime-unused/import-scan": "./scripts/runtime-bundles/runtime-unused-import-scan.ts",
     "./runtime-unused/origin": "./scripts/runtime-bundles/runtime-unused-origin.ts",
@@ -40,5 +41,8 @@
     "playwright": "1.65.2",
     "source-map-js": "1.3.0",
     "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10"
   }
 }
