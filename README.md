@@ -51,3 +51,12 @@ schema・非shell実行契約は変更していません。
 Ubuntuの必須CIは、固定したKRRから実際の利用スクリプト2本とそのimport先を取得し、
 一時ディレクトリで `toml_loader_test.py` の既存13件を実行します。利用スクリプトの
 正本はKRRにあります。
+
+## runtime bundleのmodule構文
+
+`scripts/runtime-module-syntax/` は、KRRの `runtime-bundle-checks.ts` から
+module構文を検出する処理と既存4テストを移したものです。実装とテストの本体はKRRの
+`805d199265c015b515af11f3e5db640a59203d04` と一致します。
+
+Linux x64とmacOS Apple Siliconで、KRRと同じBunとacorn依存の解決版を使って実行します。
+生成済みbundleやchecksumを使う統合検査は利用側が実行します。

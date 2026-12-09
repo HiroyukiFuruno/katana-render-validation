@@ -1,0 +1,10 @@
+{
+  "name": "katana-runtime-module-syntax-validation",
+  "private": true,
+  "packageManager": "bun@1.4.5",
+  "dependencies": {
+    "acorn": "8.19.0",
+    "acorn-loose": "8.5.2",
+    "acorn-walk": "8.3.5"
+  }
+}
