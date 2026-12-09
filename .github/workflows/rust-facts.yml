@@ -30,6 +30,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
         with:
           repository: HiroyukiFuruno/katana-render-runtime
           ref: 805d199265c015b515af11f3e5db640a59203d04
@@ -40,7 +44,10 @@ jobs:
             /Cargo.toml
             /Cargo.lock
             /crates/kdr-linter/Cargo.toml
-            /crates/katana-render-runtime/src/
+            /crates/katana-render-runtime/src/**/*.rs
+            /crates/katana-render-runtime/src/markdown/diagram_runtime/generated/mathjax-runtime.min.js
+            /crates/katana-render-runtime/src/markdown/diagram_runtime/source/mathjax/runtime_definition.ts
+            /crates/katana-render-runtime/src/markdown/mathjax_renderer/js_runtime/render_mathjax.js
             /scripts/runtime-bundles/runtime-bundle-definitions.ts
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
