@@ -18,6 +18,7 @@ CANDIDATE_FILES = (
     "local_macos_tool_provenance.py",
     "local_macos_tool_provenance_test.py",
     "local_macos_evidence_scope_test.py",
+    "workflow_contract_layout.py",
     "verify_completed_release_context.py",
     "verify_completed_release_context_test.py",
     "verify_completed_owner_context_test.py",
