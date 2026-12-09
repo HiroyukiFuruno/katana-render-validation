@@ -118,6 +118,29 @@ class NativeCoverageLocalResultTests(unittest.TestCase):
             self.assertEqual(local_result._source_digest(self.root), self.source_digest)
         self.assertNotIn("--coverage-inputs", run.call_args.args[0])
 
+    def test_html_owner_selects_only_owner_manifest_and_does_not_leak(self) -> None:
+        manifest = {
+            "schema": "krr-native-build-source-manifest-v1",
+            "digest": self.source_digest,
+            "files": [{"path": "src/lib.rs", "sha256": "b" * 64}],
+        }
+        completed = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout=json.dumps(manifest), stderr=""
+        )
+        with patch.object(subprocess, "run", return_value=completed) as run:
+            with local_result.source_manifest_owner("html"):
+                self.assertEqual(
+                    local_result._source_digest(self.root), self.source_digest
+                )
+            self.assertEqual(local_result._source_digest(self.root), self.source_digest)
+        calls = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(
+            calls[0][2], str(self.root / "scripts/html/native-source-manifest.ts")
+        )
+        self.assertEqual(
+            calls[1][2], str(self.root / "scripts/mermaid/native-source-manifest.ts")
+        )
+
     def test_full_source_digest_rejects_malformed_manifest(self) -> None:
         valid = {
             "schema": "krr-native-build-source-manifest-v1",

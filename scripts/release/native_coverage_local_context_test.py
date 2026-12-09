@@ -17,6 +17,25 @@ import native_coverage_local_context as local_context
 
 
 class LocalCoverageContextTests(unittest.TestCase):
+    def test_plantuml_cache_script_runs_in_the_target_checkout(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            jar = root / ".plantuml-cache/fixture-version/plantuml.jar"
+            jar.parent.mkdir(parents=True)
+            jar.write_bytes(b"fixture jar")
+            checksum = hashlib.sha256(jar.read_bytes()).hexdigest()
+            (root / "Justfile").write_text(
+                f'PLANTUML_JAR_VERSION := "fixture-version"\nPLANTUML_JAR_CHECKSUM := "{checksum}"\n',
+                encoding="utf-8",
+            )
+            script = root / "scripts/plantuml/cache-dir.sh"
+            script.parent.mkdir(parents=True)
+            script.write_text('printf "%s/.plantuml-cache\\n" "$PWD"\n', encoding="utf-8")
+
+            records: dict[str, dict[str, object]] = {}
+            self.assertEqual(local_context._record_plantuml(root, records, {}), "PlantUML fixture-version")
+            self.assertEqual(records["plantuml:jar"]["sha256"], checksum)
+
     def _external_metadata_fixture(self, root: Path, count: int) -> tuple[Path, list[Path], dict[str, object]]:
         repo = root / "repo"
         repo.mkdir()

@@ -65,6 +65,7 @@ def _write_fresh(path: Path, value: object) -> None:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="native_coverage_result_cli.py")
     parser.add_argument("--repo", required=True, type=Path)
+    parser.add_argument("--owner", choices=local_result.SOURCE_OWNERS, default="mermaid")
     commands = parser.add_subparsers(dest="command", required=True)
     key = commands.add_parser("cache-key")
     key.add_argument("--context", required=True, type=Path)
@@ -196,7 +197,8 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
-        result = _run(args)
+        with local_result.source_manifest_owner(args.owner):
+            result = _run(args)
     except coverage_result.CoveragePolicyError as error:
         print(json.dumps({"valid": False, "failure": "coverage-policy"}, sort_keys=True))
         print(f"coverage result: {error}", file=sys.stderr)

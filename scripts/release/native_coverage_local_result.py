@@ -11,6 +11,9 @@ import secrets
 import subprocess
 import sys
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import cast
 
@@ -58,6 +61,24 @@ class LocalCoverageError(ValueError):
     """Raised when a local coverage producer receipt cannot be trusted."""
 
 
+SOURCE_OWNERS = ("mermaid", "html")
+_SOURCE_OWNER: ContextVar[str] = ContextVar(
+    "native_coverage_source_owner", default="mermaid"
+)
+
+
+@contextmanager
+def source_manifest_owner(owner: str) -> Iterator[None]:
+    """Bind one explicit owner to source-manifest reads for this invocation."""
+    if owner not in SOURCE_OWNERS:
+        raise LocalCoverageError("source manifest owner must be mermaid or html")
+    token = _SOURCE_OWNER.set(owner)
+    try:
+        yield
+    finally:
+        _SOURCE_OWNER.reset(token)
+
+
 def _json_bytes(value: object) -> bytes:
     return (
         json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
@@ -79,7 +100,7 @@ def _producer_domains(producer: object) -> tuple[str, ...]:
 
 
 def _source_query(repo: Path, *, coverage_inputs: bool) -> object:
-    script = repo / "scripts/mermaid/native-source-manifest.ts"
+    script = repo / "scripts" / _SOURCE_OWNER.get() / "native-source-manifest.ts"
     command = ["bun", "run", str(script), "--root", str(repo)]
     if coverage_inputs:
         command.append("--coverage-inputs")

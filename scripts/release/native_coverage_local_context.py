@@ -68,9 +68,9 @@ def _canonical(value: object) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
 
 
-def _run(argv: list[str], *, timeout: int = 45) -> str:
+def _run(argv: list[str], *, timeout: int = 45, cwd: Path | None = None) -> str:
     try:
-        result = subprocess.run(argv, text=True, capture_output=True, check=False, timeout=timeout)
+        result = subprocess.run(argv, cwd=cwd, text=True, capture_output=True, check=False, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise LocalCoverageContextError("required_identity_command_unavailable") from error
     if result.returncode:
@@ -264,7 +264,8 @@ def _record_plantuml(repo: Path, records: dict[str, dict[str, object]], env: Map
     checksums = re.findall(r'^PLANTUML_JAR_CHECKSUM := "([0-9a-f]{64})"$', justfile, re.M)
     if len(versions) != 1 or len(checksums) != 1:
         raise LocalCoverageContextError("plantuml_pin_unavailable")
-    cache_root = Path(_run(["bash", "scripts/plantuml/cache-dir.sh"], timeout=10))
+    script = repo / "scripts/plantuml/cache-dir.sh"
+    cache_root = Path(_run(["bash", str(script)], timeout=10, cwd=repo))
     jar = cache_root / versions[0] / "plantuml.jar"
     jar_bytes = _record_file(jar, records, "plantuml:jar")
     digest = _sha256(jar_bytes)
