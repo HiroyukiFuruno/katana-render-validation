@@ -7,10 +7,12 @@
     "./browser/*": "./scripts/browser/*.ts",
     "./browser-legacy/*": "./scripts/browser-legacy/*.ts",
     "./native-build/file-records": "./scripts/native-build/file-records.ts",
+    "./native-build/managed-json": "./scripts/native-build/managed-json.ts",
     "./reference-score/*": "./scripts/reference-score/*.ts",
     "./shared/cli-options": "./scripts/shared/cli-options.ts"
   },
   "dependencies": {
+    "@swc/core": "1.16.30",
     "playwright": "1.65.2"
   }
 }
