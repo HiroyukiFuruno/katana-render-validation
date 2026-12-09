@@ -24,6 +24,8 @@ jobs:
           bun-version: '1.4.5'
       - run: bun install --frozen-lockfile
       - run: bun test --path-ignore-patterns 'tmp/**' ./scripts/shared/cli_options_test.ts
+      - name: Install the file descriptor observer
+        run: test -x /usr/bin/lsof || (sudo apt-get update && sudo apt-get install --yes lsof)
       - run: bun test --path-ignore-patterns 'tmp/**' ./scripts/native-build/
       - run: bun run --bun playwright install --with-deps chromium
       - name: Checkout the original SVG rasterizer
