@@ -348,11 +348,14 @@ def workflow_digest(path: Path | None = None) -> str:
     return sha256_bytes((repository_workflow() if path is None else path).read_bytes())
 
 
-def workflow_scope_supported(path: Path | None = None) -> bool:
+def workflow_scope_supported(
+    path: Path | None = None, *, expected_sha256: str | None = None,
+) -> bool:
     """workflowが明示承認済みの内容と一致する場合だけlocal証跡を許可する。"""
     try:
         selected = repository_workflow() if path is None else path
-        return sha256_bytes(selected.read_bytes()) == SUPPORTED_WORKFLOW_SHA256
+        expected = SUPPORTED_WORKFLOW_SHA256 if expected_sha256 is None else expected_sha256
+        return sha256_bytes(selected.read_bytes()) == expected
     except OSError:
         return False
 
@@ -820,7 +823,7 @@ def base_is_merged(compare_payload: Any, base_sha: str) -> bool:
 
 
 def validate_pr(value: Any, repository: str, number: int, *,
-                merge_head: str | None = None) -> tuple[str, str]:
+                merge_head: str | None = None, base_ref: str = "master") -> tuple[str, str]:
     state = "open" if merge_head is None else "closed"
     if not isinstance(value, dict) or value.get("number") != number or value.get("state") != state:
         raise EvidenceError("pull request identity or state is invalid")
@@ -837,7 +840,7 @@ def validate_pr(value: Any, repository: str, number: int, *,
         or not isinstance(head_sha, str) or SHA_RE.fullmatch(head_sha) is None
         or not isinstance(base_repo, dict) or base_repo.get("full_name", "").lower() != repository.lower()
         or not isinstance(head_repo, dict) or head_repo.get("full_name", "").lower() != repository.lower()
-        or base.get("ref") != "master"
+        or base.get("ref") != base_ref
     ):
         raise EvidenceError("pull request repository or SHA does not match")
     return base_sha, head_sha

@@ -38,12 +38,15 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /Cargo.toml
+            /Justfile
             /.github/workflows/test-and-build.yml
             /.github/workflows/release-preflight.yml
             /.github/workflows/release.yml
             /.github/workflows/release-publish-retry.yml
             /scripts/release/verify_ci_quality_evidence.py
             /scripts/release/html_fidelity_policy.py
+            /scripts/release/html-performance-publication-mode.sh
 
       - name: Fetch the pinned historical workflow and its parent
         working-directory: .krr-macos-baseline

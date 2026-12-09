@@ -123,21 +123,28 @@ def merge_generation(fetch: Fetch, base: str, repository: str, head: str, workfl
     return run
 
 
-def preflight_generation(fetch: Fetch, base: str, repository: str, pull: JsonObject, workflow: JsonObject) -> JsonObject:
+def preflight_generation(
+    fetch: Fetch, base: str, repository: str, pull: JsonObject, workflow: JsonObject,
+    *, workflow_path: str = CI_PATH,
+) -> JsonObject:
     pull_head = object_field(pull, "head", "invalid release branch")
     branch = json_string(pull_head.get("ref"), "invalid release branch")
-    runs = pages(fetch, f"{base}/actions/workflows/test-and-build.yml/runs?event=pull_request&branch={branch}", "workflow_runs")
+    workflow_file = Path(workflow_path).name
+    runs = pages(fetch, f"{base}/actions/workflows/{workflow_file}/runs?event=pull_request&branch={branch}", "workflow_runs")
     pull_number = pull.get("number")
     pull_sha = pull_head.get("sha")
     bound = [item for item in runs if object_field(item, "repository", "PR preflight repository mismatch").get("full_name") == repository and object_field(item, "head_repository", "PR preflight repository mismatch").get("full_name") == repository and any(binding.get("number") == pull_number and object_field(binding, "head", "PR preflight head mismatch").get("sha") == pull_sha for binding in json_object_rows(item.get("pull_requests", []), "invalid PR preflight bindings"))]
     run = latest_generation(bound, "exact-PR preflight")
-    require(run.get("workflow_id") == workflow.get("id") and string_field(run, "path", "PR preflight workflow identity mismatch").split("@")[0] == CI_PATH and run.get("event") == "pull_request" and run.get("head_branch") == branch, "PR preflight workflow identity mismatch")
+    require(run.get("workflow_id") == workflow.get("id") and string_field(run, "path", "PR preflight workflow identity mismatch").split("@")[0] == workflow_path and run.get("event") == "pull_request" and run.get("head_branch") == branch, "PR preflight workflow identity mismatch")
     head_sha = json_string(run.get("head_sha"), "invalid PR preflight synthetic merge SHA")
     require(SHA.fullmatch(head_sha) is not None, "invalid PR preflight synthetic merge SHA")
     return run
 
 
-def _merged_release_pr(fetch: Fetch, base: str, repository: str, head: str, pulls: list[JsonObject] | None = None) -> tuple[JsonObject, str, re.Match[str]]:
+def _merged_release_pr(
+    fetch: Fetch, base: str, repository: str, head: str, pulls: list[JsonObject] | None = None,
+    *, base_ref: str = "master",
+) -> tuple[JsonObject, str, re.Match[str]]:
     if pulls is None:
         pulls = pages(fetch, f"{base}/commits/{head}/pulls")
     releases = [pull for pull in pulls if RELEASE.fullmatch(string_field(object_field(pull, "head", "invalid release branch"), "ref", "invalid release branch"))]
@@ -149,7 +156,7 @@ def _merged_release_pr(fetch: Fetch, base: str, repository: str, head: str, pull
     pull_base_repo = object_field(pull_base, "repo", "release PR repository/base mismatch")
     pull_head = object_field(pull, "head", "release PR repository/base mismatch")
     pull_head_repo = object_field(pull_head, "repo", "release PR repository/base mismatch")
-    require(pull_base.get("ref") == "master" and pull_base_repo.get("full_name") == repository and pull_head_repo.get("full_name") == repository, "release PR repository/base mismatch")
+    require(pull_base.get("ref") == base_ref and pull_base_repo.get("full_name") == repository and pull_head_repo.get("full_name") == repository, "release PR repository/base mismatch")
     branch = json_string(pull_head.get("ref"), "invalid release branch")
     match = RELEASE.fullmatch(branch)
     if match is None:
@@ -169,14 +176,18 @@ def verify_publication_target(fetch: Fetch, repository: str, head: str, expected
     return {"eligible": "true", "sha": head, "tree": tree, "version": match[1], "release_branch": branch}
 
 
-def verified_merged_pr_binding(fetch: Fetch, repository: str, head: str) -> tuple[int, str, str]:
+def verified_merged_pr_binding(
+    fetch: Fetch, repository: str, head: str, *, workflow_path: str = CI_PATH,
+    base_ref: str = "master",
+) -> tuple[int, str, str]:
     """Return the immutable base/head binding for a merged release PR after preflight."""
     require(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository) is not None, "invalid repository")
     require(SHA.fullmatch(head) is not None, "invalid source SHA")
     base = f"repos/{repository}"
-    workflow = json_object(fetch(f"{base}/actions/workflows/test-and-build.yml"), "unexpected CI workflow")
-    require(workflow.get("path") == CI_PATH and workflow.get("state") == "active", "unexpected CI workflow")
-    pull, _branch, _version = _merged_release_pr(fetch, base, repository, head)
+    workflow_file = Path(workflow_path).name
+    workflow = json_object(fetch(f"{base}/actions/workflows/{workflow_file}"), "unexpected CI workflow")
+    require(workflow.get("path") == workflow_path and workflow.get("state") == "active", "unexpected CI workflow")
+    pull, _branch, _version = _merged_release_pr(fetch, base, repository, head, base_ref=base_ref)
     commit = json_object(fetch(f"{base}/git/commits/{head}"), "merge commit/tree identity mismatch")
     parents = json_object_rows(commit.get("parents"), "merge commit parent identity mismatch")
     require(len(parents) == 2 and commit.get("sha") == head, "merge commit must have exactly two parents")
@@ -191,14 +202,14 @@ def verified_merged_pr_binding(fetch: Fetch, repository: str, head: str) -> tupl
     pr_head_commit = json_object(fetch(f"{base}/git/commits/{pr_head_sha}"), "merged PR head/tree identity mismatch")
     pr_head_tree = string_field(object_field(pr_head_commit, "tree", "merged PR head/tree identity mismatch"), "sha", "merged PR head/tree identity mismatch")
     require(pr_head_commit.get("sha") == pr_head_sha and SHA.fullmatch(pr_head_tree) is not None and merge_tree == pr_head_tree, "merge tree differs from merged PR head tree")
-    preflight = preflight_generation(fetch, base, repository, pull, workflow)
+    preflight = preflight_generation(fetch, base, repository, pull, workflow, workflow_path=workflow_path)
     preflight_jobs = pages(fetch, f"{base}/actions/runs/{preflight['id']}/attempts/{preflight['run_attempt']}/jobs", "jobs")
     matching_jobs = [job for job in preflight_jobs if job.get("name") == "preflight"]
     require(len(matching_jobs) == 1 and matching_jobs[0].get("run_id") == preflight["id"] and matching_jobs[0].get("head_sha") == preflight["head_sha"], "required preflight job absent/foreign/duplicate")
     complete(matching_jobs[0], "release PR preflight")
     require(fetch(f"{base}/pulls/{pull['number']}") == pull, "release PR changed during verification")
     require(fetch(f"{base}/actions/runs/{preflight['id']}") == preflight, "PR preflight generation changed")
-    require(preflight_generation(fetch, base, repository, pull, workflow) == preflight, "latest PR preflight generation changed during verification")
+    require(preflight_generation(fetch, base, repository, pull, workflow, workflow_path=workflow_path) == preflight, "latest PR preflight generation changed during verification")
     return positive_integer(pull.get("number"), "invalid release PR number"), base_sha, pr_head_sha
 
 

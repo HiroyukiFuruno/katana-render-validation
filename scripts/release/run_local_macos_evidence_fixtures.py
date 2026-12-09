@@ -19,14 +19,19 @@ CANDIDATE_FILES = (
     "local_macos_tool_provenance_test.py",
     "local_macos_evidence_scope_test.py",
     "verify_completed_release_context.py",
+    "verify_completed_release_context_test.py",
+    "verify_completed_owner_context_test.py",
 )
 BASELINE_FILES = (
+    "Cargo.toml",
+    "Justfile",
     ".github/workflows/test-and-build.yml",
     ".github/workflows/release-preflight.yml",
     ".github/workflows/release.yml",
     ".github/workflows/release-publish-retry.yml",
     "scripts/release/verify_ci_quality_evidence.py",
     "scripts/release/html_fidelity_policy.py",
+    "scripts/release/html-performance-publication-mode.sh",
 )
 
 
