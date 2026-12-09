@@ -79,7 +79,7 @@ def _producer_domains(producer: object) -> tuple[str, ...]:
 
 
 def _source_query(repo: Path, *, coverage_inputs: bool) -> object:
-    script = Path(__file__).resolve().parents[1] / "mermaid/native-source-manifest.ts"
+    script = repo / "scripts/mermaid/native-source-manifest.ts"
     command = ["bun", "run", str(script), "--root", str(repo)]
     if coverage_inputs:
         command.append("--coverage-inputs")

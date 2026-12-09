@@ -94,6 +94,9 @@ class NativeCoverageLocalResultTests(unittest.TestCase):
             self.assertRaisesRegex(local_result.LocalCoverageError, "invalid shape"),
         ):
             local_result._source_state(self.root)
+        self.assertEqual(
+            run.call_args.args[0][2], str(self.root / "scripts/mermaid/native-source-manifest.ts")
+        )
         self.assertEqual(run.call_args.args[0][-1], "--coverage-inputs")
 
     def test_full_source_digest_uses_default_manifest_mode(self) -> None:
