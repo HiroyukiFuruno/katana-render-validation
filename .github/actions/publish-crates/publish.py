@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+"""Validate and publish the crates owned by one canonical renderer repository."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import time
+import tomllib
+from typing import Any
+from urllib.request import Request, urlopen
+
+
+SHA = re.compile(r"[0-9a-f]{40}\Z")
+VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+\Z")
+
+
+class PublicationError(RuntimeError):
+    pass
+
+
+def _object(value: Any, message: str) -> dict[str, Any]:
+    if not isinstance(value, dict) or not all(isinstance(key, str) for key in value):
+        raise PublicationError(message)
+    return value
+
+
+def _strings(value: Any, message: str) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
+        raise PublicationError(message)
+    return value
+
+
+def load_owner(owners_path: Path, repository: str) -> tuple[list[str], list[str], list[str]]:
+    try:
+        owners = _object(json.loads(owners_path.read_text(encoding="utf-8")), "invalid release owners")
+    except (OSError, json.JSONDecodeError) as error:
+        raise PublicationError(f"cannot read release owners: {error}") from error
+    entry = _object(owners.get(repository), f"repository is not registered: {repository}")
+    packages = _strings(entry.get("packages"), "owner packages must be an ordered list")
+    checks = _strings(entry.get("checks"), "owner checks must be a non-empty list")
+    manifests = _strings(entry.get("manifests"), "owner manifests must be an ordered list")
+    if len(manifests) != len(packages):
+        raise PublicationError("owner manifests must match package order")
+    if len(set(packages)) != len(packages):
+        raise PublicationError("owner package order contains duplicates")
+    if len(set(manifests)) != len(manifests):
+        raise PublicationError("owner manifest order contains duplicates")
+    return packages, checks, manifests
+
+
+def _run_cargo(workspace: Path, args: list[str], *, capture: bool = False) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["cargo", *args],
+        cwd=workspace,
+        check=False,
+        text=True,
+        capture_output=capture,
+    )
+
+
+def cargo_metadata(workspace: Path) -> dict[str, Any]:
+    result = _run_cargo(workspace, ["metadata", "--locked", "--no-deps", "--format-version", "1"], capture=True)
+    if result.returncode:
+        raise PublicationError("cargo metadata --locked failed")
+    try:
+        return _object(json.loads(result.stdout), "invalid cargo metadata")
+    except json.JSONDecodeError as error:
+        raise PublicationError("cargo metadata was not JSON") from error
+
+
+def _reject_external_dependencies(package: dict[str, Any]) -> None:
+    dependencies = package.get("dependencies", [])
+    if not isinstance(dependencies, list):
+        raise PublicationError(f"invalid dependencies for {package.get('name')}")
+    for dependency in dependencies:
+        item = _object(dependency, "invalid cargo dependency")
+        source = item.get("source")
+        if isinstance(source, str) and (source.startswith("git+") or source.startswith("path+")):
+            raise PublicationError(f"external git/path dependency is not publishable: {package.get('name')}")
+        if item.get("path") is not None or item.get("git") is not None:
+            raise PublicationError(f"external git/path dependency is not publishable: {package.get('name')}")
+
+
+def _reject_manifest_dependencies(manifest: Path, package: str) -> None:
+    try:
+        document = tomllib.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        raise PublicationError(f"cannot read manifest for {package}") from error
+    for section_name in ("dependencies", "dev-dependencies", "build-dependencies"):
+        section = document.get(section_name, {})
+        if not isinstance(section, dict):
+            raise PublicationError(f"invalid {section_name} in manifest for {package}")
+        for dependency, specification in section.items():
+            if isinstance(specification, dict) and (specification.get("path") is not None or specification.get("git") is not None):
+                raise PublicationError(f"external git/path dependency is not publishable: {package}:{dependency}")
+    for target in document.get("target", {}).values() if isinstance(document.get("target", {}), dict) else []:
+        if not isinstance(target, dict):
+            continue
+        for section_name in ("dependencies", "dev-dependencies", "build-dependencies"):
+            section = target.get(section_name, {})
+            if isinstance(section, dict):
+                for dependency, specification in section.items():
+                    if isinstance(specification, dict) and (specification.get("path") is not None or specification.get("git") is not None):
+                        raise PublicationError(f"external git/path dependency is not publishable: {package}:{dependency}")
+
+
+def resolve_packages(
+    workspace: Path,
+    metadata: dict[str, Any],
+    names: list[str],
+    manifests: list[str],
+    version: str,
+) -> list[dict[str, Any]]:
+    root = metadata.get("workspace_root")
+    packages = metadata.get("packages")
+    members = metadata.get("workspace_members")
+    if not isinstance(root, str) or not Path(root).is_absolute() or Path(root).resolve() != workspace.resolve():
+        raise PublicationError("cargo metadata workspace root differs from GITHUB_WORKSPACE")
+    if not isinstance(packages, list) or not isinstance(members, list):
+        raise PublicationError("invalid cargo workspace metadata")
+    by_name: dict[str, dict[str, Any]] = {}
+    for value in packages:
+        package = _object(value, "invalid cargo package")
+        name = package.get("name")
+        if isinstance(name, str):
+            if name in by_name:
+                raise PublicationError(f"duplicate package identity: {name}")
+            by_name[name] = package
+    resolved: list[dict[str, Any]] = []
+    for name, relative_manifest in zip(names, manifests, strict=True):
+        package = by_name.get(name)
+        if package is None:
+            raise PublicationError(f"release package is not a workspace member: {name}")
+        if package.get("id") not in members:
+            raise PublicationError(f"release package is not a workspace member: {name}")
+        package_version = package.get("version")
+        manifest = package.get("manifest_path")
+        expected = (workspace / relative_manifest).resolve()
+        if not expected.is_relative_to(workspace):
+            raise PublicationError(f"release manifest escapes workspace: {name}")
+        if not isinstance(package_version, str) or not VERSION.fullmatch(package_version):
+            raise PublicationError(f"invalid release version for {name}")
+        if package_version != version:
+            raise PublicationError(f"release package version differs for {name}")
+        if not isinstance(manifest, str) or Path(manifest).resolve() != expected.resolve() or not expected.is_file():
+            raise PublicationError(f"invalid release manifest path for {name}")
+        _reject_external_dependencies(package)
+        _reject_manifest_dependencies(expected, name)
+        allowed_registries = package.get("publish")
+        if allowed_registries is not None and (not isinstance(allowed_registries, list) or "crates-io" not in allowed_registries):
+            raise PublicationError(f"package is not publishable to crates.io: {name}")
+        resolved.append(package)
+    return resolved
+
+
+def _published(workspace: Path, package: str, version: str) -> bool:
+    result = _run_cargo(workspace, ["info", f"{package}@{version}", "--registry", "crates-io"], capture=True)
+    return result.returncode == 0
+
+
+def verify_registry_archive(target: Path, name: str, version: str) -> str:
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{3,63}", name) or not VERSION.fullmatch(version):
+        raise PublicationError("invalid crate identity for registry verification")
+    archive = target / "package" / f"{name}-{version}.crate"
+    with archive.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    request = Request(f"https://index.crates.io/{name[:2]}/{name[2:4]}/{name}", headers={
+        "User-Agent": "KatanA owner publication verification",
+        "Cache-Control": "no-cache",
+    })
+    try:
+        with urlopen(request, timeout=15) as response:
+            versions = [json.loads(line) for line in response if line.strip()]
+    except (OSError, json.JSONDecodeError) as error:
+        raise PublicationError(f"public sparse index could not be verified for {name}") from error
+    matches = [item for item in versions if isinstance(item, dict) and item.get("vers") == version]
+    if (len(matches) != 1 or matches[0].get("yanked") is not False
+            or matches[0].get("name") != name or matches[0].get("cksum") != digest):
+        raise PublicationError(f"published bytes differ from the verified package: {name} {version}")
+    return digest
+
+
+def package_check(workspace: Path, package: str) -> None:
+    result = _run_cargo(workspace, ["package", "--locked", "-p", package])
+    if result.returncode:
+        raise PublicationError(f"cargo package failed for {package}")
+
+
+def check(workspace: Path, packages: list[dict[str, Any]]) -> list[str]:
+    published: list[str] = []
+    for package in packages:
+        name = str(package["name"])
+        version = str(package["version"])
+        package_check(workspace, name)
+        if _published(workspace, name, version):
+            published.append(name)
+    return published
+
+
+def publish(workspace: Path, packages: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
+    if not os.environ.get("CARGO_REGISTRY_TOKEN"):
+        raise PublicationError("CARGO_REGISTRY_TOKEN is required only for publish")
+    attempts = int(os.environ.get("PUBLISH_ATTEMPTS", "3"))
+    delay = int(os.environ.get("PUBLISH_RETRY_DELAY_SECONDS", "10"))
+    visibility_delay = int(os.environ.get("PUBLISH_VISIBILITY_DELAY_SECONDS", "10"))
+    if attempts < 1 or delay < 0 or visibility_delay < 0:
+        raise PublicationError("invalid publication retry settings")
+    already_published: list[str] = []
+    newly_published: list[str] = []
+    for package in packages:
+        name = str(package["name"])
+        version = str(package["version"])
+        if _published(workspace, name, version):
+            already_published.append(name)
+            continue
+        for attempt in range(1, attempts + 1):
+            result = _run_cargo(workspace, ["publish", "--locked", "--registry", "crates-io", "-p", name])
+            if result.returncode == 0:
+                break
+            if attempt == attempts:
+                raise PublicationError(f"cargo publish failed for {name}")
+            time.sleep(delay * attempt)
+        newly_published.append(name)
+        time.sleep(visibility_delay)
+        for index in range(30):
+            if _published(workspace, name, version):
+                break
+            if index < 29:
+                time.sleep(10)
+        else:
+            raise PublicationError(f"published crate did not become visible: {name}")
+    return already_published, newly_published
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("command", choices=("check", "publish", "verify"))
+    parser.add_argument("--owners", type=Path, default=Path(__file__).with_name("release-owners.json"))
+    parser.add_argument("--package")
+    args = parser.parse_args(argv)
+    try:
+        repository = os.environ["GITHUB_REPOSITORY"]
+        workspace = Path(os.environ["GITHUB_WORKSPACE"]).resolve(strict=True)
+        source_sha = os.environ["GITHUB_SHA"]
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository) or not SHA.fullmatch(source_sha):
+            raise PublicationError("invalid GitHub repository or source SHA")
+        names, _checks, manifests = load_owner(args.owners, repository)
+        if args.package:
+            if args.package not in names:
+                raise PublicationError(f"package is not registered for repository: {args.package}")
+            selected = names.index(args.package)
+            names = [names[selected]]
+            manifests = [manifests[selected]]
+        metadata = cargo_metadata(workspace)
+        package_names = metadata.get("packages", [])
+        by_name = {item.get("name"): item for item in package_names if isinstance(item, dict)}
+        target_versions = {by_name[name].get("version") for name in names if name in by_name}
+        if len(target_versions) != 1 or not all(isinstance(version, str) for version in target_versions):
+            raise PublicationError("release packages do not have one release version")
+        packages = resolve_packages(workspace, metadata, names, manifests, next(iter(target_versions)))
+        if args.command == "verify":
+            target = Path(metadata["target_directory"])
+            checksums = {entry["name"]: verify_registry_archive(target, entry["name"], entry["version"])
+                         for entry in packages}
+            print(json.dumps({"publishedChecksums": checksums}, separators=(",", ":")))
+            return 0
+        if args.command == "check":
+            already_published = check(workspace, packages)
+            newly_published: list[str] = []
+        else:
+            already_published, newly_published = publish(workspace, packages)
+        print(json.dumps({"command": args.command, "packages": [item["name"] for item in packages], "already_published": already_published, "newly_published": newly_published}, separators=(",", ":")))
+        return 0
+    except (KeyError, OSError, PublicationError) as error:
+        print(f"publish check failed: {error}", file=os.sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

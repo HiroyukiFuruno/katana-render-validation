@@ -1,0 +1,44 @@
+name: Publish owned crates
+description: Verify protected source and publish the Cargo packages assigned to the calling repository
+inputs:
+  mode:
+    description: Use check to verify packages or publish to upload the verified version
+    required: true
+  registry-token:
+    description: The calling repository's crates.io Secret
+    required: false
+  package:
+    description: Optionally select one package from the owner's release plan
+    required: false
+runs:
+  using: composite
+  steps:
+    - name: Verify protected main and the owner's required quality checks
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PUBLICATION_MODE: ${{ inputs.mode }}
+      run: |
+        case "$PUBLICATION_MODE" in check|publish) ;; *) exit 2 ;; esac
+        python3 -B "$GITHUB_ACTION_PATH/gate.py"
+    - name: Verify Cargo packages without registry credentials
+      shell: bash
+      env:
+        OWNER_PACKAGE: ${{ inputs.package }}
+      run: python3 -B "$GITHUB_ACTION_PATH/publish.py" check --package "$OWNER_PACKAGE"
+    - name: Recheck the release source and upload the verified Cargo packages
+      if: inputs.mode == 'publish'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CARGO_REGISTRY_TOKEN: ${{ inputs.registry-token }}
+        OWNER_PACKAGE: ${{ inputs.package }}
+      run: |
+        env -u CARGO_REGISTRY_TOKEN python3 -B "$GITHUB_ACTION_PATH/gate.py"
+        env -u GH_TOKEN python3 -B "$GITHUB_ACTION_PATH/publish.py" publish --package "$OWNER_PACKAGE"
+    - name: Confirm the published crate checksum on crates.io
+      if: inputs.mode == 'publish'
+      shell: bash
+      env:
+        OWNER_PACKAGE: ${{ inputs.package }}
+      run: python3 -B "$GITHUB_ACTION_PATH/publish.py" verify --package "$OWNER_PACKAGE"
