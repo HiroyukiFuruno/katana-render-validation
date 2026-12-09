@@ -7,6 +7,8 @@ use syn::spanned::Spanned;
 
 #[path = "runtime_resolver_loaded.rs"]
 mod loaded_route;
+#[path = "runtime_dispatch_split.rs"]
+mod split_resolver;
 
 const RUNTIME_RESOLVER_STATEMENTS: usize = 2;
 const RUNTIME_PATH_INPUT_INDEX: usize = 3;
@@ -15,6 +17,20 @@ pub(super) fn inspect_runtime_resolver(
     sources: &BTreeMap<&str, Source>,
     facts: &mut Vec<Value>,
 ) -> Result<(), String> {
+    let profile = super::profile::active()?;
+    if profile.source_layout == super::profile::SourceLayout::Split
+        && profile.package_name == "katana-mathjax-rust-facts"
+    {
+        let path = RUST_INPUTS[RUNTIME_PATH_INPUT_INDEX];
+        let resolver = method(
+            &sources[path].ast,
+            "RuntimePathResolver",
+            "resolve_renderer",
+        )?;
+        split_resolver::require_resolver_body(&resolver.block)?;
+        record_fact(facts, "runtime-path-resolver", path, resolver.span());
+        return Ok(());
+    }
     let path = RUST_INPUTS[RUNTIME_PATH_INPUT_INDEX];
     let resolver = method(
         &sources[path].ast,

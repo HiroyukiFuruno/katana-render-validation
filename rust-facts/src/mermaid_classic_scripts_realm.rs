@@ -41,6 +41,21 @@ pub(super) fn inspect_split_realm(
     bridge_path: &str,
     facts: &mut Vec<Value>,
 ) -> Result<(), String> {
+    let render = require_split_realm(bridge, runtime, execution)?;
+    record_fact(
+        facts,
+        "mermaid-classic-shared-realm-loop",
+        bridge_path,
+        render.span(),
+    );
+    Ok(())
+}
+
+pub(crate) fn require_split_realm<'a>(
+    bridge: &'a Source,
+    runtime: &Source,
+    execution: &Source,
+) -> Result<&'a syn::ImplItemFn, String> {
     let render = method(&bridge.ast, "DiagramV8Runtime", "render")?;
     scripts::parameters(&render.sig, &["scripts"])?;
     let [Stmt::Expr(render_in_context, None)] = render.block.stmts.as_slice() else {
@@ -90,13 +105,7 @@ pub(super) fn inspect_split_realm(
     )?;
     inspect_constructor(execution, "borrowed", "Cow::Borrowed")?;
     inspect_constructor(execution, "owned", "Cow::Owned")?;
-    record_fact(
-        facts,
-        "mermaid-classic-shared-realm-loop",
-        bridge_path,
-        render.span(),
-    );
-    Ok(())
+    Ok(render)
 }
 
 fn initialize(block: &syn::Block, callee: &str, offset: usize) -> Result<(), String> {

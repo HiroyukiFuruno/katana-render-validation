@@ -61,12 +61,34 @@ fn resource_load(value: &syn::Expr) -> bool {
     let Some(load) = call(value) else {
         return false;
     };
-    path_name_from_expr(&load.func) == "runtime_resource_loader::load"
-        && load.args.len() == 2
-        && ident(&load.args[0], "self.runtime_path")
-        && matches!(&load.args[1], syn::Expr::MethodCall(value) if value.method == "then_some"
-            && ident(&value.receiver, "self.bundled") && value.args.len() == 1
-            && ident(&value.args[0], "BundledResource::MathJax"))
+    if path_name_from_expr(&load.func) != "runtime_resource_loader::load"
+        || load.args.len() != 2
+        || !ident(&load.args[0], "self.runtime_path")
+    {
+        return false;
+    }
+    let Some(bundled) = load.args.get(1).and_then(|value| match value {
+        syn::Expr::MethodCall(value) => Some(value),
+        _ => None,
+    }) else {
+        return false;
+    };
+    if bundled.method != "then_some"
+        || !ident(&bundled.receiver, "self.bundled")
+        || bundled.args.len() != 1
+    {
+        return false;
+    }
+    if crate::profile::active().is_ok_and(|profile| {
+        profile.source_layout == crate::profile::SourceLayout::Split
+            && profile.package_name == "katana-mathjax-rust-facts"
+    }) {
+        return matches!(&bundled.args[0], syn::Expr::Call(value)
+            if path_name_from_expr(&value.func)
+                == "crate::markdown::mathjax_renderer::bundled_script"
+                && value.args.is_empty());
+    }
+    ident(&bundled.args[0], "BundledResource::MathJax")
 }
 
 fn require_resource_error(file: &syn::File) -> Result<(), String> {

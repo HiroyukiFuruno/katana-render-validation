@@ -23,6 +23,8 @@ mod scripts;
 #[path = "mermaid_classic_scripts_unit_tests.rs"]
 mod unit_tests;
 
+pub(super) use realm::require_split_realm;
+
 pub(super) use helpers::{
     arguments, literal, macro_statement, plain_local, push_entry, script_entry, tail,
 };

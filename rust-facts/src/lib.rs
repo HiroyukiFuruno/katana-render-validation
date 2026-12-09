@@ -47,7 +47,9 @@ mod v8_compile;
 mod v8_route;
 
 use serde_json::json;
-use source::{OPAQUE_INPUTS, RUST_INPUTS};
+use source::{
+    MATHJAX_SPLIT_EXECUTION_INPUT, MATHJAX_SPLIT_WRAPPER_INPUT, OPAQUE_INPUTS, RUST_INPUTS,
+};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::env;
@@ -143,6 +145,14 @@ fn read_sources(root: &Path) -> Result<BTreeMap<&'static str, source::Source>, S
     for path in RUST_INPUTS {
         sources.insert(*path, source::source(root, path)?);
     }
+    let profile = profile::active()?;
+    if profile.source_layout == profile::SourceLayout::Split
+        && profile.package_name == "katana-mathjax-rust-facts"
+    {
+        for path in [MATHJAX_SPLIT_EXECUTION_INPUT, MATHJAX_SPLIT_WRAPPER_INPUT] {
+            sources.insert(path, source::source(root, path)?);
+        }
+    }
     Ok(sources)
 }
 
@@ -152,6 +162,14 @@ fn inspect_facts(
     let mut facts = Vec::new();
     bundle::inspect_scripts(&sources[RUST_INPUTS[2]], &mut facts)?;
     consumer::inspect_callers(sources, &mut facts)?;
+    let profile = profile::active()?;
+    if profile.source_layout == profile::SourceLayout::Split
+        && profile.package_name == "katana-mathjax-rust-facts"
+    {
+        call_binding::ResourceLoaderGuard::require_split_wrapper(
+            &sources[MATHJAX_SPLIT_WRAPPER_INPUT].ast,
+        )?;
+    }
     default_route::inspect_overrides(sources, &mut facts)?;
     sort_facts(&mut facts);
     Ok(facts)
