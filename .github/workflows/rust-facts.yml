@@ -62,7 +62,28 @@ jobs:
         with:
           bun-version: 1.4.5
       - uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2.90.14
+        if: runner.os != 'Windows'
         with:
           tool: just
+      - name: Install verified just on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '1.59.0'
+          $sha256 = '9c5463e2d0974e31bee71346aa5cbf19167de1585a4abc1bae7b3b04604ea9c0'
+          $root = Join-Path $env:RUNNER_TEMP "just-$([Guid]::NewGuid())"
+          $archive = Join-Path $root 'just.zip'
+          $extract = Join-Path $root 'extract'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/casey/just/releases/download/$version/just-$version-x86_64-pc-windows-msvc.zip" -OutFile $archive
+          $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
+          if ($actual -ne $sha256) { throw "just archive SHA-256 mismatch" }
+          Expand-Archive -LiteralPath $archive -DestinationPath $extract
+          $just = Join-Path $extract 'just.exe'
+          if (-not (Test-Path -LiteralPath $just -PathType Leaf)) { throw 'verified just.exe is missing' }
+          & $just --version
+          if ($LASTEXITCODE -ne 0) { throw 'verified just.exe failed to start' }
+          Add-Content -Path $env:GITHUB_PATH -Value $extract
       - run: bun install --frozen-lockfile
       - run: bun test --path-ignore-patterns 'tmp/**' ./scripts/native-build/rust-facts-host-cargo-target_test.ts
