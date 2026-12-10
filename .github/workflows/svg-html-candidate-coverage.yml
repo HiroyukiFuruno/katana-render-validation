@@ -439,6 +439,61 @@ jobs:
                   "invalidMappings": invalid,
               }
 
+          def exact_uncovered_lines(proof: Path, rows: list[dict[str, object]]) -> dict[str, object]:
+              wanted = {VIRTUAL_ROOT + "/" + row["path"]: row for row in rows}
+              if not wanted:
+                  return {"status": "not-required", "files": {}}
+              try:
+                  command = json.loads((proof / "llvm-cov-export.argv.json").read_bytes())
+                  if not isinstance(command, list) or any(not isinstance(arg, str) for arg in command):
+                      raise ValueError
+                  if (
+                      len(command) < 5 or len(command) % 2 != 1
+                      or command[1] != "export" or Path(command[0]).name != "llvm-cov"
+                      or command[-2:] != ["-instr-profile", str(proof / "merged.profdata")]
+                      or any(flag != "--object" for flag in command[3:-2:2])
+                  ):
+                      raise ValueError
+                  files = [command[0], command[2], *command[4:-2:2], command[-1]]
+                  for name in files:
+                      path = Path(name)
+                      if not path.is_absolute() or path.resolve(strict=True) != path or not path.is_file():
+                          raise ValueError
+                  result = subprocess.run(
+                      [*command, "--format=lcov"], cwd=proof, capture_output=True, text=True, check=True,
+                  )
+                  lines: dict[str, list[int]] = {}
+                  active = None
+                  found = hit = 0
+                  for line in result.stdout.splitlines():
+                      if line.startswith("SF:"):
+                          filename = posixpath.normpath(line[3:])
+                          active = wanted.get(filename)
+                          found = hit = 0
+                          missing: list[int] = []
+                      elif active is not None and line.startswith("DA:"):
+                          match = re.fullmatch(r"DA:([1-9][0-9]*),([0-9]+)(?:,[^,]+)?", line)
+                          if match is None:
+                              raise ValueError
+                          found += 1
+                          line_number, count = map(int, match.groups())
+                          if count:
+                              hit += 1
+                          else:
+                              missing.append(line_number)
+                      elif active is not None and line == "end_of_record":
+                          relative = active["path"]
+                          if (relative in lines or found != active["lineCount"]
+                                  or hit != active["covered"] or len(set(missing)) != active["uncovered"]):
+                              raise ValueError
+                          lines[relative] = sorted(missing)[:256]
+                          active = None
+                  if active is not None or len(lines) != len(wanted):
+                      raise ValueError
+                  return {"status": "ok", "files": lines}
+              except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError):
+                  return {"status": "unavailable", "files": {}}
+
           output_root = Path(sys.argv[1]).resolve()
           svg_root = Path(sys.argv[2]) / "svg"
           tracked = tracked_sources(svg_root)
@@ -461,10 +516,13 @@ jobs:
                   _summary_line_counts,
               )
           projection = {
-              "schema": "krr-svg-coverage-uncovered-projection-v1",
+              "schema": "krr-svg-coverage-uncovered-projection-v2",
               "virtualRoot": VIRTUAL_ROOT,
               "sourceInventoryCount": len(tracked),
               "scopes": scopes,
+              "combinedUncoveredLines": exact_uncovered_lines(
+                  output_root / "pair/verification/combined", scopes["combined"]["files"]
+              ),
           }
           destination = output_root / "svg-coverage-diagnostic.json"
           with destination.open("x", encoding="utf-8") as stream:
