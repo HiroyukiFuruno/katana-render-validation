@@ -57,6 +57,18 @@ def _remap_flags(environment: dict[str, str], source: Path) -> dict[str, str]:
     return result
 
 
+def _reject_shared_target_overrides(environment: dict[str, str]) -> None:
+    forbidden = {"RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_TARGET"}
+    if any(key in environment for key in forbidden) or any(
+            key.startswith("CARGO_BUILD_RUSTC") for key in environment
+    ):
+        raise DependencyCollectionError("shared coverage cannot prove the Cargo target compiler")
+    encoded = environment.get("CARGO_ENCODED_RUSTFLAGS", "")
+    flags = encoded.split("\x1f") if encoded else []
+    if any(flag == "--target" or flag.startswith("--target=") for flag in flags):
+        raise DependencyCollectionError("shared coverage cannot prove the Cargo target flags")
+
+
 def _binding(path: Path, label: str) -> FileBinding:
     try:
         metadata = path.lstat()
@@ -115,6 +127,14 @@ def _record_toolchain(attempt: Path, repo: Path, cargo: list[str],
     if len(hosts) != 1:
         raise DependencyCollectionError("paired coverage cannot determine the Rust host target")
     return hosts[0], _binding(rustc, "Rust compiler facts")
+
+
+def _record_target_cfg(attempt: Path, repo: Path, host: str,
+                       environment: dict[str, str], stage: str) -> FileBinding:
+    flags = environment["CARGO_ENCODED_RUSTFLAGS"].split("\x1f")
+    # llvm-cov 0.9.4 のwrapperはCargoのtarget照会に計測用のflagを加えない。
+    output = _run(attempt, stage, ["rustc", "--print", "cfg", "--target", host, *flags], repo, environment)
+    return _binding(output, "Rust target cfg")
 
 
 def _verify_cargo_source(metadata: Path, repo: Path, owner: str, source: Path) -> None:
@@ -245,12 +265,14 @@ def collect_shared_coverage(
     with root_coverage._root_lock(repo / REPORT_DIRECTORY / "root-nextest-producer.lock"):
         target = repo / "target/llvm-cov-target"
         environment = _remap_flags(root_coverage._child_environment(repo), svg_source)
+        _reject_shared_target_overrides(environment)
         environment["NEXTEST_EXPERIMENTAL_RECORD"] = "1"
         state = repo / "target/nextest-root-state"
         before = artifacts.recorded_run_ids(repo) if state.is_dir() else set()
         attempt = root_coverage._attempt_directory(repo)
         cargo = _cargo_command()
         host, toolchain = _record_toolchain(attempt, repo, cargo, environment)
+        target_cfg = _record_target_cfg(attempt, repo, host, environment, "rustc-target-cfg")
         metadata_command = paired_metadata_arguments(cargo, host)
         metadata_path = _run(attempt, "metadata-before", metadata_command, repo, environment)
         _verify_shared_workspace_metadata(metadata_path, repo, svg_source)
@@ -279,7 +301,10 @@ def collect_shared_coverage(
             raise DependencyCollectionError("Cargo metadata changed during shared coverage")
         events = _binding(events_path, "Cargo machine events")
         profiles = _profiles(target, attempt.name)
-        files = (metadata, events, archive_binding, toolchain, *profiles)
+        target_cfg_after = _record_target_cfg(attempt, repo, host, environment, "rustc-target-cfg-after")
+        if target_cfg_after.digest != target_cfg.digest:
+            raise DependencyCollectionError("Rust target cfg changed during shared coverage")
+        files = (metadata, events, archive_binding, toolchain, target_cfg, target_cfg_after, *profiles)
         _verify_stable(files)
         return Collection(
             cargo_metadata=metadata,
@@ -290,6 +315,7 @@ def collect_shared_coverage(
             profiles=profiles,
             explicit_target=False,
             rustc_facts=toolchain,
+            rustc_target_cfg=target_cfg,
         )
 
 
@@ -310,7 +336,10 @@ def main(argv: list[str] | None = None) -> int:
             collection = collect_dependency_coverage(
                 args.repo, args.owner, html_source_root=args.html_source_root,
             )
-        receipt = json.dumps({"schema": "krr-native-dependency-collection-v1", **asdict(collection)},
+        bindings = asdict(collection)
+        if collection.rustc_target_cfg is None:
+            bindings.pop("rustc_target_cfg")
+        receipt = json.dumps({"schema": "krr-native-dependency-collection-v1", **bindings},
                              default=str, sort_keys=True)
         if args.receipt_file is None:
             print(receipt)

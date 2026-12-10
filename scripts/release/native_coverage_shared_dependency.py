@@ -24,6 +24,7 @@ from native_coverage_dependency_report import validate_dependency_union_report
 from native_coverage_dependency_source import CRATES_IO_SOURCE, verify_dependency_source
 from native_coverage_nextest_recording import read_recording
 from native_coverage_result import JsonObject
+from native_coverage_target_cfg import CargoTargetCfg
 from native_nextest_coverage_commands import OWNER_PACKAGES
 
 
@@ -50,7 +51,8 @@ def verify_shared_lock(lock: Path, svg_lock: Path, html_lock: Path) -> str:
     return digest
 
 
-def _suite_binaries(collection: Collection, workspace: Path) -> tuple[dict[str, list[str]], dict[str, int]]:
+def _suite_binaries(collection: Collection, workspace: Path,
+                    target_cfg: CargoTargetCfg | None = None) -> tuple[dict[str, list[str]], dict[str, int]]:
     metadata = _load_object(collection.cargo_metadata.path.read_text(encoding="utf-8"), "Cargo metadata")
     if metadata.get("workspace_root") != str(workspace):
         raise ValueError("shared coverage metadata belongs to another workspace")
@@ -71,7 +73,7 @@ def _suite_binaries(collection: Collection, workspace: Path) -> tuple[dict[str, 
     for origin, destination in ((html, svg), (html, bridge[0]), (bridge[0], svg)):
         if origin not in nodes or not any(
             selected == destination and any(kind == "normal" for kind, _ in kinds)
-            for _, selected, kinds in _production_edges(nodes[origin], nodes)
+            for _, selected, kinds in _production_edges(nodes[origin], nodes, target_cfg)
         ):
             raise ValueError("HTML and Bridge must resolve the same compiled SVG owner")
 
@@ -136,13 +138,15 @@ def verify_shared_dependency(
             or any(output.iterdir())):
         raise ValueError("shared verification output must be an empty canonical directory")
     rustc_facts = collection.rustc_facts
-    if rustc_facts is None or not collection.profiles:
+    rustc_target_cfg = collection.rustc_target_cfg
+    if rustc_facts is None or rustc_target_cfg is None or not collection.profiles:
         raise ValueError("shared coverage requires recorded compiler facts and physical profiles")
     files = (collection.cargo_metadata, collection.cargo_events, collection.nextest_archive,
-             rustc_facts, *collection.profiles, llvm_profdata, llvm_cov)
+             rustc_facts, rustc_target_cfg, *collection.profiles, llvm_profdata, llvm_cov)
     _verify_stable(files)
     if [line for line in rustc_facts.path.read_text().splitlines() if line.startswith("host:")] != [f"host: {target}"]:
         raise ValueError("shared coverage target differs from the recorded Rust host")
+    target_cfg = CargoTargetCfg.from_rustc(target, rustc_target_cfg.path.read_text(encoding="utf-8"))
 
     source = verify_dependency_source(**asdict(package))
     lock = workspace / "Cargo.lock"
@@ -158,9 +162,10 @@ def verify_shared_dependency(
     closure = verify_resolved_dependency_closure(
         metadata=collection.cargo_metadata, events=collection.cargo_events, lockfile=lock,
         package=package.package, version=package.version, manifest=manifest, lock_sha256=lock_sha256,
+        target_cfg=target_cfg,
     )
     compiled = _consumer_compilations(collection, target)
-    bins, counts = _suite_binaries(collection, workspace)
+    bins, counts = _suite_binaries(collection, workspace, target_cfg)
 
     def export(name: str, binaries: list[str]) -> object:
         destination = output / name
@@ -186,6 +191,7 @@ def verify_shared_dependency(
         physical_roots=(str(workspace / "svg"), str(package.owner_root), str(package.dependency_root)),
     )
     fingerprint = {"metadataSha256": collection.cargo_metadata.digest, "svgClosure": closure,
+                   "targetCfgSha256": rustc_target_cfg.digest,
                    "compiledConsumers": {name: asdict(unit) for name, unit in compiled.items()}}
     return {"schema": "krr-native-shared-dependency-coverage-v2", "package": source.package,
             "version": source.version, "ownerCommit": source.owner_commit, "sourceSha256": source.source_sha256,

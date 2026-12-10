@@ -15,6 +15,7 @@ from native_coverage_cargo_artifact import (
 )
 from native_coverage_dependency_llvm import _bound_file
 from native_coverage_dependency_source import CRATES_IO_SOURCE
+from native_coverage_target_cfg import CargoTargetCfg
 
 
 class CargoCoverageArtifactTest(unittest.TestCase):
@@ -332,6 +333,38 @@ class CargoCoverageArtifactTest(unittest.TestCase):
                 metadata=metadata, events=self.binding_at(events.path), lockfile=lock,
                 package=self.package, version=self.version, manifest=self.manifest,
             )
+
+    def test_only_mandatory_declarations_for_the_compiled_platform_require_an_artifact(self) -> None:
+        metadata, events, lock = self._optional_dependency_fixture(self.root / "target-variants")
+        graph = json.loads(metadata.path.read_text())
+        package = next(row for row in graph["packages"] if row["name"] == self.package)
+        dependency = package["dependencies"][0]
+        raw_linux = 'cfg(all(target_os = "linux", not(use_libc)))'
+        libc_or_windows = 'cfg(any(windows, use_libc))'
+        package["dependencies"] = [
+            {**dependency, "target": raw_linux},
+            {**dependency, "target": libc_or_windows, "optional": False},
+        ]
+        owner = next(row for row in graph["resolve"]["nodes"] if row["id"] == package["id"])
+        owner["deps"][0]["dep_kinds"] = [
+            {"kind": None, "target": raw_linux},
+            {"kind": None, "target": libc_or_windows},
+        ]
+        metadata.path.write_text(json.dumps(graph))
+        inputs = dict(metadata=self.binding_at(metadata.path), events=events, lockfile=lock,
+                      package=self.package, version=self.version, manifest=self.manifest)
+        linux = CargoTargetCfg.from_rustc(
+            "x86_64-unknown-linux-gnu", 'target_arch="x86_64"\ntarget_os="linux"\nunix\n',
+        )
+        self.assertEqual(tuple(row[0] for row in verify_resolved_dependency_closure(**inputs, target_cfg=linux)),
+                         (self.package,))
+        for triple, cfg in (
+            ("x86_64-unknown-linux-gnu", 'target_arch="x86_64"\ntarget_os="linux"\nunix\nuse_libc\n'),
+            ("x86_64-pc-windows-msvc", 'target_arch="x86_64"\ntarget_os="windows"\nwindows\n'),
+        ):
+            with self.subTest(triple=triple):
+                with self.assertRaisesRegex(CargoCoverageArtifactError, "lacks a compiler artifact"):
+                    verify_resolved_dependency_closure(**inputs, target_cfg=CargoTargetCfg.from_rustc(triple, cfg))
 
 
 if __name__ == "__main__":

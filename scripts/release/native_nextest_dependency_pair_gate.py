@@ -142,6 +142,10 @@ def _collect(output: Path, repo: Path, owner: str, environment: dict[str, str],
     attempt = events.path.parent.parent
     if attempt.parent != reports:
         raise ValueError(f"{owner} collection must use a single admitted attempt")
+    target_cfg = (_receipt_binding(row.get("rustc_target_cfg"), attempt, "Rust target cfg")
+                  if owner == "shared" else None)
+    if target_cfg is not None and target_cfg.path != attempt / "rustc-target-cfg/stdout.raw":
+        raise ValueError("Rust target cfg does not come from the admitted compiler probe")
     return Collection(
         cargo_metadata=_receipt_binding(row.get("cargo_metadata"), attempt, "Cargo metadata"),
         cargo_events=events,
@@ -151,6 +155,7 @@ def _collect(output: Path, repo: Path, owner: str, environment: dict[str, str],
         profiles=tuple(_receipt_binding(profile, target, "LLVM profile") for profile in row["profiles"]),
         explicit_target=False,
         rustc_facts=_receipt_binding(row.get("rustc_facts"), attempt, "Rust compiler facts"),
+        rustc_target_cfg=target_cfg,
     )
 
 
