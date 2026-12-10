@@ -1,0 +1,53 @@
+{
+  "HiroyukiFuruno/katana-render-contract": {
+    "packages": ["katana-render-contract"],
+    "manifests": ["Cargo.toml"],
+    "checks": ["contract.yml", "contract-coverage.yml"]
+  },
+  "HiroyukiFuruno/katana-js-runtime": {
+    "packages": ["katana-js-runtime"],
+    "manifests": ["Cargo.toml"],
+    "checks": ["js-runtime.yml", "native-coverage.yml"]
+  },
+  "HiroyukiFuruno/katana-render-support": {
+    "packages": ["katana-render-support"],
+    "manifests": ["Cargo.toml"],
+    "checks": ["runtime-support.yml", "support-coverage.yml"]
+  },
+  "HiroyukiFuruno/katana-svg-engine": {
+    "packages": ["katana-svg-engine"],
+    "manifests": ["Cargo.toml"],
+    "checks": ["svg-engine.yml", "svg-coverage.yml"]
+  },
+  "HiroyukiFuruno/katana-diagram-bridge": {
+    "packages": ["katana-diagram-bridge"],
+    "manifests": ["Cargo.toml"],
+    "checks": ["diagram-bridge.yml", "dom-fragments.yml", "native-coverage.yml"]
+  },
+  "HiroyukiFuruno/katana-render-plantuml": {
+    "packages": ["katana-render-plantuml"],
+    "manifests": ["Cargo.toml"],
+    "checks": ["plantuml.yml", "plantuml-coverage.yml"]
+  },
+  "HiroyukiFuruno/katana-render-mathjax": {
+    "packages": ["katana-render-mathjax"],
+    "manifests": ["Cargo.toml"],
+    "checks": ["mathjax.yml", "mathjax-validation.yml", "mathjax-assets.yml", "mathjax-coverage.yml"]
+  },
+  "HiroyukiFuruno/katana-render-mermaid": {
+    "packages": ["katana-render-mermaid"],
+    "manifests": ["Cargo.toml"],
+    "checks": ["mermaid-native.yml", "mermaid-rust-facts.yml", "mermaid-assets.yml", "mermaid-official-browser.yml", "mermaid-full-scoring.yml", "mermaid-coverage.yml"]
+  },
+  "HiroyukiFuruno/katana-render-html": {
+    "packages": ["katana-render-html"],
+    "manifests": ["Cargo.toml"],
+    "checks": ["html-native.yml", "html-coverage.yml"],
+    "mergedPrChecks": {"html-native.yml": ["Native paired HTML time and RSS nonregression", "preflight"]}
+  },
+  "HiroyukiFuruno/katana-render-drawio": {
+    "packages": ["katana-render-drawio-assets", "katana-render-drawio"],
+    "manifests": ["assets-crate/Cargo.toml", "Cargo.toml"],
+    "checks": ["drawio.yml", "drawio-coverage.yml"]
+  }
+}
