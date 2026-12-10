@@ -37,6 +37,7 @@ class Collection:
     target_directory: Path
     profiles: tuple[FileBinding, ...]
     explicit_target: bool = True
+    rustc_facts: FileBinding | None = None
 
 
 def _record(binding: FileBinding) -> str:
@@ -68,7 +69,16 @@ def verify_dependency_pair(
     files = (owner.cargo_metadata, owner.cargo_events, owner.nextest_archive, *owner.profiles,
              dependency.cargo_metadata, dependency.cargo_events, dependency.nextest_archive, *dependency.profiles,
              llvm_profdata, llvm_cov)
+    if owner.rustc_facts is not None or dependency.rustc_facts is not None:
+        if (owner.rustc_facts is None or dependency.rustc_facts is None
+                or owner.rustc_facts.digest != dependency.rustc_facts.digest):
+            raise ValueError("coverage owner and consumer used different Rust toolchains")
+        files += (owner.rustc_facts, dependency.rustc_facts)
     _verify_stable(files)
+    if owner.rustc_facts is not None:
+        host = [line for line in owner.rustc_facts.path.read_text().splitlines() if line.startswith("host: ")]
+        if host != [f"host: {target}"]:
+            raise ValueError("coverage target differs from the recorded Rust host")
     source = verify_dependency_source(**asdict(package))
     native = read_library_compilation(
         metadata=owner.cargo_metadata, events=owner.cargo_events,
@@ -109,4 +119,5 @@ def verify_dependency_pair(
             "version": source.version, "ownerCommit": source.owner_commit, "sourceSha256": source.source_sha256,
             "archiveSha256": source.archive_sha256, "lockSha256": source.lock_sha256,
             "ownerRunId": owner.nextest_run_id, "dependencyRunId": dependency.nextest_run_id,
+            "rustcFactsSha256": owner.rustc_facts.digest if owner.rustc_facts is not None else None,
             "compilation": asdict(native), "lines": totals}
