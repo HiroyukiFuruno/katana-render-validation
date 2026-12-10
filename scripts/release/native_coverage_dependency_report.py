@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Collection
 import posixpath
+import re
 
 from native_coverage_result import (
     CoverageResultError,
@@ -85,6 +86,14 @@ def validate_dependency_union_report(
             if count < before_count or covered < before_covered:
                 raise CoverageResultError(f"{owner} merged report drops line mappings for {name}")
 
+    if owner == "katana-svg-engine":
+        ignored_paths = frozenset(name for name in inventory if _is_default_llvm_ignored_path(name))
+        native = {name: value for name, value in native.items() if name not in ignored_paths}
+        external = {name: value for name, value in external.items() if name not in ignored_paths}
+        combined = {name: value for name, value in combined.items() if name not in ignored_paths}
+        if not combined:
+            raise CoverageResultError(f"{owner} has no measured production files after default exclusions")
+
     count = sum(lines[0] for lines in combined.values())
     covered = sum(lines[1] for lines in combined.values())
     totals: JsonObject = {
@@ -95,3 +104,12 @@ def validate_dependency_union_report(
     }
     _require_complete_line_totals(totals, owner)
     return totals
+
+
+def _is_default_llvm_ignored_path(name: str) -> bool:
+    """Match cargo-llvm-cov 0.9.4's default workspace source exclusions."""
+    parts = name.split("/")
+    if any(part in {"tests", "examples", "benches"} for part in parts[:-1]):
+        return True
+    filename = parts[-1]
+    return filename == "tests.rs" or re.fullmatch(r"[0-9A-Za-z_-]+[_-]tests\.rs", filename) is not None

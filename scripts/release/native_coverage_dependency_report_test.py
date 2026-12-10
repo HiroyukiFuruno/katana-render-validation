@@ -35,7 +35,7 @@ class DependencyUnionTest(unittest.TestCase):
     def validate(self, baseline: object, dependency: object, merged: object) -> dict[str, object]:
         return validate_dependency_union_report(
             baseline, dependency, merged, virtual_root=ROOT,
-            source_paths=["src/a.rs", "src/b.rs"], owner="svg",
+            source_paths=["src/a.rs", "src/b.rs"], owner="katana-svg-engine",
         )
 
     def test_uses_only_owner_files_and_normalizes_the_owners_relative_references(self) -> None:
@@ -78,10 +78,99 @@ class DependencyUnionTest(unittest.TestCase):
             self.validate(baseline, dependency, report((A, 3, 3), (B, 2, 2)))
 
     def test_strict_owner_threshold_rejects_gaps_even_if_consumer_adds_mappings(self) -> None:
-        with self.assertRaisesRegex(CoveragePolicyError, "svg coverage does not satisfy 100/0"):
+        with self.assertRaisesRegex(CoveragePolicyError, "katana-svg-engine coverage does not satisfy 100/0"):
             self.validate(
                 report((A, 4, 3)), report((A, 4, 2), (CONSUMER, 2, 2)),
                 report((A, 4, 3), (CONSUMER, 20, 20)),
+            )
+
+    def test_reproduces_llvm_default_scope_without_relaxing_raw_inventory(self) -> None:
+        ignored = (
+            f"{ROOT}/tests.rs",
+            f"{ROOT}/src/helper_tests.rs",
+            f"{ROOT}/examples/generated.rs",
+        )
+        source_paths = ["src/a.rs", "tests.rs", "src/helper_tests.rs", "examples/generated.rs"]
+        kwargs = {
+            "virtual_root": ROOT,
+            "source_paths": source_paths,
+            "owner": "katana-svg-engine",
+        }
+        totals = validate_dependency_union_report(
+            report((A, 4, 3), *((name, 1, 0) for name in ignored)),
+            report((A, 4, 2), *((name, 1, 0) for name in ignored)),
+            report((A, 4, 4), *((name, 1, 0) for name in ignored)),
+            **kwargs,
+        )
+        self.assertEqual(totals, {"count": 4, "covered": 4, "unmeasured": 0, "percent": 100.0})
+
+        with self.assertRaisesRegex(CoverageResultError, "unexpected or duplicate"):
+            validate_dependency_union_report(
+                report((A, 4, 3)),
+                report((f"{ROOT}/tests/unknown.rs", 1, 1)),
+                report((A, 4, 4)),
+                **kwargs,
+            )
+
+    def test_rejects_raw_ignored_duplicates_and_disappearing_files_before_filtering(self) -> None:
+        source_paths = ["src/a.rs", "tests.rs", "src/helper_tests.rs"]
+        kwargs = {
+            "virtual_root": ROOT,
+            "source_paths": source_paths,
+            "owner": "katana-svg-engine",
+        }
+        ignored = f"{ROOT}/tests.rs"
+        with self.assertRaisesRegex(CoverageResultError, "unexpected or duplicate"):
+            validate_dependency_union_report(
+                report((A, 4, 4), (ignored, 1, 1), (ignored, 1, 1)),
+                report((A, 4, 4), (ignored, 1, 1)),
+                report((A, 4, 4), (ignored, 1, 1)),
+                **kwargs,
+            )
+        with self.assertRaisesRegex(CoverageResultError, "changes the measured file inventory"):
+            validate_dependency_union_report(
+                report((A, 4, 4), (ignored, 1, 1)),
+                report((A, 4, 4)),
+                report((A, 4, 4)),
+                **kwargs,
+            )
+
+    def test_keeps_test_support_and_dot_tests_as_production_files(self) -> None:
+        source_paths = ["src/a.rs", "src/_test_support.rs", "src/file.with_dot_tests.rs"]
+        kwargs = {
+            "virtual_root": ROOT,
+            "source_paths": source_paths,
+            "owner": "katana-svg-engine",
+        }
+        support = f"{ROOT}/src/_test_support.rs"
+        dotted = f"{ROOT}/src/file.with_dot_tests.rs"
+        with self.assertRaisesRegex(CoveragePolicyError, "katana-svg-engine coverage does not satisfy 100/0"):
+            validate_dependency_union_report(
+                report((A, 4, 4), (support, 1, 1), (dotted, 1, 0)),
+                report((A, 4, 4), (support, 1, 1), (dotted, 1, 0)),
+                report((A, 4, 4), (support, 1, 1), (dotted, 1, 0)),
+                **kwargs,
+            )
+
+    def test_rejects_empty_svg_scope_and_keeps_other_owner_unchanged(self) -> None:
+        source_paths = ["tests.rs"]
+        ignored = f"{ROOT}/tests.rs"
+        with self.assertRaisesRegex(CoverageResultError, "no measured production files"):
+            validate_dependency_union_report(
+                report((ignored, 1, 1)), report((ignored, 1, 1)), report((ignored, 1, 1)),
+                virtual_root=ROOT, source_paths=source_paths, owner="katana-svg-engine",
+            )
+        self.assertEqual(
+            validate_dependency_union_report(
+                report((ignored, 1, 1)), report((ignored, 1, 1)), report((ignored, 1, 1)),
+                virtual_root=ROOT, source_paths=source_paths, owner="other-owner",
+            ),
+            {"count": 1, "covered": 1, "unmeasured": 0, "percent": 100.0},
+        )
+        with self.assertRaisesRegex(CoveragePolicyError, "other-owner coverage does not satisfy 100/0"):
+            validate_dependency_union_report(
+                report((A, 1, 0)), report((A, 1, 0)), report((A, 1, 0)),
+                virtual_root=ROOT, source_paths=["src/a.rs"], owner="other-owner",
             )
 
 
