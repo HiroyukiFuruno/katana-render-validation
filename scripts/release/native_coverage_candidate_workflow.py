@@ -111,21 +111,26 @@ def run(
     environment.update(CARGO_HOME=str(cargo_home), CARGO_NET_OFFLINE="true")
     svg_crate = _package_candidate(output, registry, svg, environment, lane="svg", name=SVG,
                                    version=svg_version, commit=revisions["svg"], digest=svg_sha)
-    _package_candidate(output, registry, bridge, environment, lane="bridge", name=BRIDGE,
-                       version=bridge_version, commit=revisions["bridge"], digest=bridge_sha)
+    bridge_crate = _package_candidate(output, registry, bridge, environment, lane="bridge", name=BRIDGE,
+                                      version=bridge_version, commit=revisions["bridge"], digest=bridge_sha)
     pair = output / "pair"
     script = Path(__file__).with_name("native_nextest_dependency_pair_gate.py")
     _run(output, "paired-coverage", [sys.executable, "-B", str(script), "--svg-repo", str(svg),
-                                    "--html-repo", str(html), "--svg-archive", str(svg_crate),
-                                    "--shared-workspace",
+                                    "--html-repo", str(html), "--bridge-repo", str(bridge),
+                                    "--svg-archive", str(svg_crate), "--bridge-archive", str(bridge_crate),
+                                    "--shared-workspace", "--include-bridge",
                                     "--output", str(pair)], html, environment)
     paired = json.loads((pair / "result.json").read_bytes())
-    if (paired.get("archiveSha256") != svg_sha or paired.get("lockSha256") != html_digest
+    bridge_source_sha = paired.get("bridgeSourceSha256")
+    if (paired.get("archiveSha256") != svg_sha or paired.get("bridgeArchiveSha256") != bridge_sha
+            or paired.get("bridgeCommit") != revisions["bridge"]
+            or not isinstance(bridge_source_sha, str) or len(bridge_source_sha) != 64
+            or paired.get("lockSha256") != html_digest
             or paired.get("ownerCommit") != revisions["svg"] or paired.get("htmlCommit") != revisions["html"]):
         raise ValueError("paired coverage result differs from the prepared release candidates")
     if _clean_revision(output, "bridge-candidate-after", bridge, environment) != revisions["bridge"]:
         raise ValueError("bridge revision changed during candidate validation")
-    receipt = {"schema": "krr-svg-html-candidate-coverage-v2", "validationCommit": validation_commit,
+    receipt = {"schema": "krr-svg-html-candidate-coverage-v3", "validationCommit": validation_commit,
                "ownerCommits": revisions, "bridgeArchiveSha256": bridge_sha, "pair": paired}
     _write_receipt(output / "result.json", receipt)
     return receipt

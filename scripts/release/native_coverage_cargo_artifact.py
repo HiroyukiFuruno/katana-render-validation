@@ -50,11 +50,17 @@ def _load_object(raw: str, label: str) -> JsonObject:
         raise CargoCoverageArtifactError(f"invalid {label} JSON") from error
 
 
-def _package(metadata: JsonObject, name: str, version: str, manifest: Path, source: str | None) -> JsonObject:
+def _package(
+    metadata: JsonObject, name: str, version: str, manifest: Path, source: str | None,
+    *, select_by_identity: bool = False,
+) -> JsonObject:
     packages = metadata.get("packages")
     if not isinstance(packages, list) or any(not isinstance(row, dict) for row in packages):
         raise CargoCoverageArtifactError("invalid Cargo packages")
     matches = [row for row in packages if (row.get("name"), row.get("version")) == (name, version)]
+    if select_by_identity:
+        matches = [row for row in matches
+                   if row.get("source") == source and row.get("manifest_path") == str(manifest)]
     if len(matches) != 1:
         raise CargoCoverageArtifactError("measured Cargo package is not unique")
     package = matches[0]
@@ -111,7 +117,7 @@ def _compiled_library(events: FileBinding, package: JsonObject, library: JsonObj
 def read_library_compilation(
     *, metadata: FileBinding, events: FileBinding, manifest: Path,
     package: str, version: str, target: str, output_root: Path, registry_dependency: bool,
-    explicit_target: bool = True,
+    explicit_target: bool = True, select_by_identity: bool = False,
 ) -> LibraryCompilation:
     """Read Cargo's selected production unit from an exact captured invocation."""
     if re.fullmatch(r"[a-zA-Z0-9_]+(?:-[a-zA-Z0-9_]+)+", target) is None:
@@ -123,7 +129,7 @@ def read_library_compilation(
     _verify_stable((metadata, events))
     source = CRATES_IO_SOURCE if registry_dependency else None
     package_data = _package(_load_object(metadata.path.read_text(encoding="utf-8"), "Cargo metadata"),
-                            package, version, manifest, source)
+                            package, version, manifest, source, select_by_identity=select_by_identity)
     artifact = _compiled_library(events, package_data, _library(package_data, manifest))
     if artifact.get("manifest_path") != str(manifest) or artifact.get("executable") is not None:
         raise CargoCoverageArtifactError("Cargo artifact is not the admitted library")

@@ -28,14 +28,15 @@ from native_coverage_target_cfg import CargoTargetCfg
 from native_nextest_coverage_commands import OWNER_PACKAGES
 
 
-def verify_shared_lock(lock: Path, svg_lock: Path, html_lock: Path) -> str:
+def verify_shared_lock(lock: Path, svg_lock: Path, html_lock: Path, bridge_lock: Path | None = None) -> str:
     """Admit only published inputs held by at least one of the two original locks."""
     def registry_row(row: JsonObject) -> tuple[object, ...]:
         return tuple(row.get(key) for key in ("name", "version", "source", "checksum"))
 
     original = {
         registry_row(row)
-        for source in (svg_lock, html_lock)
+        for source in ((svg_lock, html_lock, bridge_lock)
+                       if bridge_lock is not None else (svg_lock, html_lock))
         for row in _lock_rows(source, None)
         if row.get("source") == CRATES_IO_SOURCE
     }
@@ -46,31 +47,40 @@ def verify_shared_lock(lock: Path, svg_lock: Path, html_lock: Path) -> str:
             local.append(row.get("name"))
         elif registry_row(row) not in original:
             raise ValueError(f"shared coverage selected an unbound version or checksum: {row.get('name')}")
-    if local.count(OWNER_PACKAGES["svg"]) != 1 or local.count(OWNER_PACKAGES["html"]) != 1 or len(local) != 2:
-        raise ValueError("shared coverage requires exactly the two local owner packages")
+    required = [OWNER_PACKAGES["svg"], OWNER_PACKAGES["html"]]
+    if bridge_lock is not None:
+        required.append(OWNER_PACKAGES["bridge"])
+    if any(local.count(name) != 1 for name in required) or len(local) != len(required):
+        raise ValueError("shared coverage requires exactly the admitted local owner packages")
     return digest
 
 
 def _suite_binaries(collection: Collection, workspace: Path,
-                    target_cfg: CargoTargetCfg | None = None) -> tuple[dict[str, list[str]], dict[str, int]]:
+                    target_cfg: CargoTargetCfg | None = None,
+                    include_bridge: bool = False) -> tuple[dict[str, list[str]], dict[str, int]]:
     metadata = _load_object(collection.cargo_metadata.path.read_text(encoding="utf-8"), "Cargo metadata")
     if metadata.get("workspace_root") != str(workspace):
         raise ValueError("shared coverage metadata belongs to another workspace")
     packages = _package_rows(metadata)
-    expected = {OWNER_PACKAGES[lane]: str(workspace / lane / "Cargo.toml") for lane in ("svg", "html")}
+    lanes = ("svg", "html", "bridge") if include_bridge else ("svg", "html")
+    expected = {OWNER_PACKAGES[lane]: str(workspace / lane / "Cargo.toml") for lane in lanes}
     owners = {pkg_id: str(row["name"]) for pkg_id, row in packages.items()
               if row.get("source") is None and expected.get(str(row.get("name"))) == row.get("manifest_path")}
-    if set(owners.values()) != expected.keys() or len(owners) != 2:
+    if set(owners.values()) != expected.keys() or len(owners) != len(expected):
         raise ValueError("shared coverage metadata lacks the original owner roles")
     roles = {name: pkg_id for pkg_id, name in owners.items()}
     svg = roles[OWNER_PACKAGES["svg"]]
     html = roles[OWNER_PACKAGES["html"]]
-    bridge = [pkg_id for pkg_id, row in packages.items()
+    bridge_registry = [pkg_id for pkg_id, row in packages.items()
               if row.get("name") == OWNER_PACKAGES["bridge"] and row.get("source") == CRATES_IO_SOURCE]
-    if len(bridge) != 1:
+    if len(bridge_registry) != 1:
         raise ValueError("shared coverage requires exactly one registry Bridge package")
+    bridge_registry_id = bridge_registry[0]
     nodes = _resolve_nodes(metadata)
-    for origin, destination in ((html, svg), (html, bridge[0]), (bridge[0], svg)):
+    edges = [(html, svg), (html, bridge_registry_id), (bridge_registry_id, svg)]
+    if include_bridge:
+        edges.append((roles[OWNER_PACKAGES["bridge"]], svg))
+    for origin, destination in edges:
         if origin not in nodes or not any(
             selected == destination and any(kind == "normal" for kind, _ in kinds)
             for _, selected, kinds in _production_edges(nodes[origin], nodes, target_cfg)
@@ -107,24 +117,45 @@ def _suite_binaries(collection: Collection, workspace: Path,
     return bins, counts
 
 
-def _consumer_compilations(collection: Collection, target: str) -> dict[str, LibraryCompilation]:
+def _consumer_compilations(collection: Collection, workspace: Path, target: str,
+                           include_bridge: bool = False) -> dict[str, LibraryCompilation]:
     metadata = _load_object(collection.cargo_metadata.path.read_text(encoding="utf-8"), "Cargo metadata")
     packages = _package_rows(metadata)
     compiled = {}
     for lane, registry in (("html", False), ("bridge", True)):
         name = OWNER_PACKAGES[lane]
-        matches = [row for row in packages.values() if row.get("name") == name]
+        if lane == "bridge" and include_bridge:
+            matches = [row for row in packages.values()
+                       if row.get("name") == name and row.get("source") is None
+                       and row.get("manifest_path") == str(workspace / "bridge/Cargo.toml")]
+            if len(matches) != 1:
+                raise ValueError("shared coverage has no unique compiled local Bridge package")
+            row = matches[0]
+            manifest, version = row.get("manifest_path"), row.get("version")
+            if not isinstance(manifest, str) or not isinstance(version, str):
+                raise ValueError("shared coverage has an invalid compiled local Bridge identity")
+            compiled["bridge-local"] = read_library_compilation(
+                metadata=collection.cargo_metadata, events=collection.cargo_events,
+                manifest=Path(manifest), package=name, version=version, target=target,
+                output_root=collection.target_directory, registry_dependency=False,
+                explicit_target=collection.explicit_target, select_by_identity=True,
+            )
+            matches = [row for row in packages.values()
+                       if row.get("name") == name and row.get("source") == CRATES_IO_SOURCE]
+        else:
+            matches = [row for row in packages.values() if row.get("name") == name]
         if len(matches) != 1:
             raise ValueError(f"shared coverage has no unique compiled {lane} package")
         row = matches[0]
         manifest, version = row.get("manifest_path"), row.get("version")
         if not isinstance(manifest, str) or not isinstance(version, str):
             raise ValueError(f"shared coverage has an invalid compiled {lane} identity")
-        compiled[name] = read_library_compilation(
+        compiled["bridge-registry" if lane == "bridge" and include_bridge else name] = read_library_compilation(
             metadata=collection.cargo_metadata, events=collection.cargo_events,
             manifest=Path(manifest), package=name, version=version, target=target,
             output_root=collection.target_directory, registry_dependency=registry,
             explicit_target=collection.explicit_target,
+            select_by_identity=include_bridge and lane == "bridge",
         )
     return compiled
 
@@ -132,6 +163,7 @@ def _consumer_compilations(collection: Collection, target: str) -> dict[str, Lib
 def verify_shared_dependency(
     *, package: PackageInputs, collection: Collection, workspace: Path, lock_sha256: str, target: str,
     llvm_profdata: FileBinding, llvm_cov: FileBinding, output: Path,
+    include_bridge: bool = False, bridge_lock: Path | None = None,
 ) -> JsonObject:
     """Apply the existing line policy after one build and one unfiltered test run."""
     if (not output.is_absolute() or output.resolve(strict=True) != output or not output.is_dir()
@@ -150,7 +182,11 @@ def verify_shared_dependency(
 
     source = verify_dependency_source(**asdict(package))
     lock = workspace / "Cargo.lock"
-    if verify_shared_lock(lock, package.owner_root / "Cargo.lock", package.lockfile) != lock_sha256:
+    if include_bridge and bridge_lock is None:
+        raise ValueError("shared coverage requires the Bridge owner lock")
+    if not include_bridge and bridge_lock is not None:
+        raise ValueError("Bridge owner lock requires include_bridge")
+    if verify_shared_lock(lock, package.owner_root / "Cargo.lock", package.lockfile, bridge_lock) != lock_sha256:
         raise ValueError("shared coverage lock differs from the admitted lock")
     manifest = workspace / "svg/Cargo.toml"
     compilation = read_library_compilation(
@@ -164,8 +200,8 @@ def verify_shared_dependency(
         package=package.package, version=package.version, manifest=manifest, lock_sha256=lock_sha256,
         target_cfg=target_cfg,
     )
-    compiled = _consumer_compilations(collection, target)
-    bins, counts = _suite_binaries(collection, workspace, target_cfg)
+    compiled = _consumer_compilations(collection, workspace, target, include_bridge)
+    bins, counts = _suite_binaries(collection, workspace, target_cfg, include_bridge)
 
     def export(name: str, binaries: list[str]) -> object:
         destination = output / name
@@ -178,10 +214,11 @@ def verify_shared_dependency(
             return json.load(stream)
 
     owner_objects, html_objects = bins[package.package], bins[OWNER_PACKAGES["html"]]
+    consumer_objects = html_objects + (bins[OWNER_PACKAGES["bridge"]] if include_bridge else [])
     # 共有profileを役割ごとの実行ファイルでも読み、合算時の行マッピングが欠けないことを照合する。
     native = export("owner", owner_objects)
-    consumer = export("consumer", html_objects)
-    combined = export("combined", owner_objects + html_objects)
+    consumer = export("consumer", consumer_objects)
+    combined = export("combined", owner_objects + consumer_objects)
     _verify_stable(files)
     if hashlib.sha256(lock.read_bytes()).hexdigest() != lock_sha256:
         raise ValueError("shared coverage lock changed during verification")
@@ -193,7 +230,8 @@ def verify_shared_dependency(
     fingerprint = {"metadataSha256": collection.cargo_metadata.digest, "svgClosure": closure,
                    "targetCfgSha256": rustc_target_cfg.digest,
                    "compiledConsumers": {name: asdict(unit) for name, unit in compiled.items()}}
-    return {"schema": "krr-native-shared-dependency-coverage-v2", "package": source.package,
+    schema = "krr-native-shared-dependency-coverage-v3" if include_bridge else "krr-native-shared-dependency-coverage-v2"
+    return {"schema": schema, "package": source.package,
             "version": source.version, "ownerCommit": source.owner_commit, "sourceSha256": source.source_sha256,
             "archiveSha256": source.archive_sha256, "lockSha256": source.lock_sha256,
             "runId": collection.nextest_run_id, "suiteCounts": counts, "sharedLockSha256": lock_sha256,
