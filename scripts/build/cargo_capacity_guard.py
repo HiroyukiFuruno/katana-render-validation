@@ -22,6 +22,7 @@ import shutil
 import stat
 import sys
 import time
+import tomllib
 from functools import partial
 from pathlib import Path
 from collections.abc import Callable, Iterator, Mapping
@@ -1323,6 +1324,11 @@ def _coverage_pair_source(root: Path, owner: str, environment: Mapping[str, str]
         if source != root:
             raise RuntimeError("paired SVG owner source differs from its checkout")
         return
+    if owner == "shared":
+        if source != root / "svg":
+            raise RuntimeError("shared coverage SVG source differs from its fixed member")
+        _coverage_stamp(source / "Cargo.toml", regular=True)
+        return
     registry = Path(environment.get("CARGO_HOME", str(Path.home() / ".cargo"))) / "registry/src"
     if not registry.is_absolute() or registry.resolve() != registry or not source.is_relative_to(registry):
         raise RuntimeError("paired HTML only admits a physical Cargo registry source")
@@ -1334,16 +1340,59 @@ def _coverage_pair_source(root: Path, owner: str, environment: Mapping[str, str]
         raise RuntimeError("paired HTML registry source differs from the SVG package")
 
 
+def _shared_coverage_manifest(path: Path) -> dict[str, object]:
+    try:
+        before = _coverage_stamp(path, regular=True)
+        document = tomllib.loads(path.read_text(encoding="utf-8"))
+        after = _coverage_stamp(path, regular=True)
+    except (OSError, UnicodeError, tomllib.TOMLDecodeError) as error:
+        raise RuntimeError("shared coverage manifest is unavailable or invalid") from error
+    if after != before:
+        raise RuntimeError("shared coverage manifest changed during read")
+    return document
+
+
+def _validate_shared_workspace(root: Path) -> None:
+    document = _shared_coverage_manifest(root / "Cargo.toml")
+    profile = {
+        "dev": {"debug": 1, "package": {name: {"opt-level": 2} for name in ("harfrust", "read-fonts", "font-types")}},
+        "krr-coverage": {"inherits": "dev", "debug": 0, "incremental": False},
+    }
+    if json.dumps(document.get("profile"), sort_keys=True) != json.dumps(profile, sort_keys=True):
+        raise RuntimeError("shared coverage profile differs from its fixed pool")
+    if document.get("workspace") != {"members": ["svg", "html"], "resolver": "2"}:
+        raise RuntimeError("shared coverage workspace shape differs from its fixed members")
+    if document.get("patch") != {"crates-io": {"katana-svg-engine": {"path": "svg"}}}:
+        raise RuntimeError("shared coverage requires only the fixed SVG path patch")
+    if set(document) != {"workspace", "profile", "patch"}:
+        raise RuntimeError("shared coverage root contains unsupported configuration")
+    for directory, package in (("svg", "katana-svg-engine"), ("html", "katana-render-html")):
+        member_document = _shared_coverage_manifest(root / directory / "Cargo.toml")
+        package_document = member_document.get("package")
+        if ("workspace" in member_document or "profile" in member_document
+                or not isinstance(package_document, dict)
+                or package_document.get("name") != package):
+            raise RuntimeError("shared coverage member package names differ from their fixed owners")
+
+
 def _coverage_paired_nextest_selection(root: Path, target: Path, words: list[str],
                                       environment: Mapping[str, str]) -> tuple[str, Path]:
     commands = _root_coverage_commands()
-    owner = {"katana-svg-engine": "svg", "katana-render-html": "html"}.get(commands.owner_package_name(root))
-    if owner is None or not commands.standalone_owner_coverage(root):
+    if not commands.standalone_owner_coverage(root):
+        raise RuntimeError("paired coverage requires a standalone SVG or HTML checkout")
+    package = commands.owner_package_name(root)
+    owner = {"katana-svg-engine": "svg", "katana-render-html": "html", None: "shared"}.get(package)
+    if owner is None:
         raise RuntimeError("paired coverage requires a standalone SVG or HTML checkout")
     tail = words[-1:] if words and words[-1].startswith("--test-threads=") else []
     _validate_nextest_thread_tail(tail, "paired coverage test threads must be a positive trailing value")
     threads = tail[0].partition("=")[2] if tail else ""
-    if words != ["cargo", *commands.paired_nextest_arguments(root, owner, threads)]:
+    if owner == "shared":
+        _validate_shared_workspace(root)
+        expected = commands.shared_nextest_arguments(root, threads)
+    else:
+        expected = commands.paired_nextest_arguments(root, owner, threads)
+    if words != ["cargo", *expected]:
         raise RuntimeError("paired coverage differs from its fixed initial collection command")
     selected = target / "llvm-cov-target"
     _coverage_config_path(root, str(commands.nextest_user_config(root)))
@@ -1359,6 +1408,7 @@ class _RootCoverageCommands(Protocol):
     def clean_arguments(self) -> list[str]: ...
     def nextest_arguments(self, repo: Path, threads: str, parent: str | None) -> list[str]: ...
     def paired_nextest_arguments(self, repo: Path, owner: str, threads: str) -> list[str]: ...
+    def shared_nextest_arguments(self, repo: Path, threads: str) -> list[str]: ...
     def nextest_user_config(self, repo: Path) -> Path: ...
     def owner_package_name(self, repo: Path) -> str | None: ...
     def report_arguments(self, repo: Path) -> list[str]: ...
