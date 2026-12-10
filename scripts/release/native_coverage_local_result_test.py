@@ -155,6 +155,40 @@ class NativeCoverageLocalResultTests(unittest.TestCase):
                     ["bun", "run", str(expected), "--root", str(self.root), "--coverage-inputs"],
                 )
 
+    def test_mermaid_standalone_coverage_uses_common_manifest_entry(self) -> None:
+        expected = Path(local_result.__file__).resolve().parents[1] / "native-build/owner-coverage-source.ts"
+        completed = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout=json.dumps(self.source_state), stderr=""
+        )
+        with (
+            patch.object(local_result, "standalone_owner_coverage", return_value=True),
+            patch.object(
+                local_result, "owner_package_name", return_value="katana-render-mermaid"
+            ),
+            local_result.source_manifest_owner("mermaid"),
+            patch.object(subprocess, "run", return_value=completed) as run,
+        ):
+            self.assertEqual(local_result._source_state(self.root), self.source_state)
+        self.assertEqual(
+            run.call_args.args[0],
+            ["bun", "run", str(expected), "--root", str(self.root), "--coverage-inputs"],
+        )
+
+    def test_mermaid_wrong_package_keeps_owner_manifest_entry(self) -> None:
+        completed = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout=json.dumps(self.source_state), stderr=""
+        )
+        with (
+            patch.object(local_result, "standalone_owner_coverage", return_value=True),
+            patch.object(local_result, "owner_package_name", return_value="katana-render-html"),
+            local_result.source_manifest_owner("mermaid"),
+            patch.object(subprocess, "run", return_value=completed) as run,
+        ):
+            self.assertEqual(local_result._source_state(self.root), self.source_state)
+        self.assertEqual(
+            run.call_args.args[0][2], str(self.root / "scripts/mermaid/native-source-manifest.ts")
+        )
+
     def test_full_source_digest_rejects_malformed_manifest(self) -> None:
         valid = {
             "schema": "krr-native-build-source-manifest-v1",

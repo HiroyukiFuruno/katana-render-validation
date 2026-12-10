@@ -19,7 +19,7 @@ from typing import cast
 
 import native_coverage_result as coverage_result
 import native_coverage_local_anchor as local_anchor
-from native_nextest_coverage_commands import OWNER_PACKAGES
+from native_nextest_coverage_commands import OWNER_PACKAGES, owner_package_name, standalone_owner_coverage
 
 
 KEY_SCHEMA = "krr-native-local-coverage-key-v2"
@@ -103,7 +103,9 @@ def _producer_domains(producer: object) -> tuple[str, ...]:
 
 def _source_query(repo: Path, *, coverage_inputs: bool) -> object:
     owner = _SOURCE_OWNER.get()
-    if owner in STANDALONE_SOURCE_OWNERS:
+    mermaid_owner = (owner == "mermaid" and standalone_owner_coverage(repo)
+                     and owner_package_name(repo) == OWNER_PACKAGES[owner])
+    if owner in STANDALONE_SOURCE_OWNERS or mermaid_owner:
         script = Path(__file__).resolve().parents[1] / "native-build/owner-coverage-source.ts"
     else:
         script = repo / "scripts" / owner / "native-source-manifest.ts"
