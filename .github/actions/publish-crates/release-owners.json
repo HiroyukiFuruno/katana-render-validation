@@ -17,7 +17,7 @@
   "HiroyukiFuruno/katana-svg-engine": {
     "packages": ["katana-svg-engine"],
     "manifests": ["Cargo.toml"],
-    "checks": ["svg-engine.yml", "svg-coverage.yml"]
+    "checks": ["svg-engine.yml"]
   },
   "HiroyukiFuruno/katana-diagram-bridge": {
     "packages": ["katana-diagram-bridge"],

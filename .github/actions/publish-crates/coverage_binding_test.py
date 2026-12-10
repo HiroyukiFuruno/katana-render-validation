@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from coverage_binding import CoverageBindingError, bind_candidate_coverage
+from gate import _load_owners
 
 
 SVG_SHA = "1" * 40
@@ -86,6 +87,25 @@ class CoverageBindingTest(unittest.TestCase):
         binding = bind_candidate_coverage("HiroyukiFuruno/katana-render-contract", "4" * 40,
                                          self.root, [{"name": "katana-render-contract", "version": VERSION}], None)
         self.assertIsNone(binding)
+
+    def test_svg_publication_requires_platform_ci_and_full_paired_coverage(self) -> None:
+        repository = "HiroyukiFuruno/katana-svg-engine"
+        _, _, workflows, _ = _load_owners(Path(__file__).with_name("release-owners.json"), repository)
+        self.assertEqual(workflows, ["svg-engine.yml"])
+        lock_sha = hashlib.sha256(self._lock().read_bytes()).hexdigest()
+        payload = self._receipt_payload(lock_sha)
+        pair = dict(payload["pair"])
+        payload["pair"] = pair
+        for lines in (
+            {"count": 10, "covered": 9, "percent": 90, "unmeasured": 0},
+            {"count": 10, "covered": 10, "percent": 100, "unmeasured": 1},
+        ):
+            with self.subTest(lines=lines):
+                pair["lines"] = lines
+                self.receipt.write_text(json.dumps(payload), encoding="utf-8")
+                with self.assertRaisesRegex(CoverageBindingError, "100/0 gate"):
+                    bind_candidate_coverage(repository, SVG_SHA, self.root,
+                                            [{"name": "katana-svg-engine", "version": VERSION}], self.receipt)
 
     def test_rejects_missing_receipt_source_mismatch_and_lock_mutation(self) -> None:
         with self.assertRaisesRegex(CoverageBindingError, "required"):
