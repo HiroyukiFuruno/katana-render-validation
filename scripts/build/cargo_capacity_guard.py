@@ -628,11 +628,33 @@ def _cargo_configuration(path: Path) -> JsonObject:
     return _object(load_toml_parser().loads(path.read_text(encoding="utf-8")), "Cargo configuration")
 
 
-def validate_build_selection(root: Path, environment: Mapping[str, str] | None = None) -> None:
+def _validate_default_compiler_config(build: JsonObject, config: JsonObject) -> None:
+    if {"rustc", "rustc-wrapper", "rustc-workspace-wrapper"}.intersection(build):
+        raise RuntimeError("shared coverage does not support a configured Cargo compiler")
+    configured_environment = config.get("env", {})
+    if not isinstance(configured_environment, dict):
+        raise RuntimeError("Cargo compiler environment cannot be verified")
+    compiler_environment = {
+        "PATH", "HOME", "USERPROFILE", "CARGO", "CARGO_HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN",
+        "RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS",
+        "CARGO_BUILD_TARGET", "CARGO_BUILD_RUSTFLAGS", "CARGO_ALIAS_LLVM_COV", "CARGO_ALIAS_NEXTEST",
+    }
+    if compiler_environment.intersection(configured_environment) or any(
+        name.startswith(("CARGO_BUILD_RUSTC", "CARGO_UNSTABLE_")) for name in configured_environment
+    ):
+        raise RuntimeError("shared coverage does not support a configured compiler environment")
+    aliases = config.get("alias", {})
+    if not isinstance(aliases, dict) or {"llvm-cov", "nextest"}.intersection(aliases):
+        raise RuntimeError("shared coverage does not support configured coverage command aliases")
+
+
+def validate_build_selection(root: Path, environment: Mapping[str, str] | None = None, *,
+                             require_default_compiler: bool = False) -> tuple[Path, ...]:
     environment = os.environ if environment is None else environment
     if "CARGO_BUILD_TARGET" in environment:
         raise RuntimeError("retained build profile does not support environment target selection")
-    for path in cargo_configuration_paths(root, environment):
+    paths = tuple(cargo_configuration_paths(root, environment))
+    for path in paths:
         try:
             config = _cargo_configuration(path)
         except (ImportError, OSError, ValueError) as exc:
@@ -643,6 +665,9 @@ def validate_build_selection(root: Path, environment: Mapping[str, str] | None =
             raise RuntimeError("retained build profile does not support unstable Cargo configuration")
         if not isinstance(build, dict) or "include" in config or "target" in build:
             raise RuntimeError("retained build profile does not support configured or unknown target selection")
+        if require_default_compiler:
+            _validate_default_compiler_config(build, config)
+    return paths
 
 
 def validate_build_profile(profile: str, command: list[str]) -> None:

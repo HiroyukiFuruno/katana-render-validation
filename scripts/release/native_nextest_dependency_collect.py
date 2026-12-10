@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import stat
 import sys
 
@@ -57,12 +58,17 @@ def _remap_flags(environment: dict[str, str], source: Path) -> dict[str, str]:
     return result
 
 
-def _reject_shared_target_overrides(environment: dict[str, str]) -> None:
+def _reject_shared_target_overrides(environment: dict[str, str], cargo: list[str]) -> None:
     forbidden = {"RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_TARGET"}
     if any(key in environment for key in forbidden) or any(
-            key.startswith("CARGO_BUILD_RUSTC") for key in environment
+            key.startswith(("CARGO_BUILD_RUSTC", "CARGO_UNSTABLE_")) for key in environment
     ):
         raise DependencyCollectionError("shared coverage cannot prove the Cargo target compiler")
+    if {"CARGO_ALIAS_LLVM_COV", "CARGO_ALIAS_NEXTEST"}.intersection(environment):
+        raise DependencyCollectionError("shared coverage cannot prove the Cargo command")
+    default_cargo = shutil.which("cargo", path=environment.get("PATH", os.defpath))
+    if default_cargo is None or cargo not in (["cargo"], [default_cargo]):
+        raise DependencyCollectionError("shared coverage requires the default Cargo command")
     encoded = environment.get("CARGO_ENCODED_RUSTFLAGS", "")
     flags = encoded.split("\x1f") if encoded else []
     if any(flag == "--target" or flag.startswith("--target=") for flag in flags):
@@ -79,6 +85,22 @@ def _binding(path: Path, label: str) -> FileBinding:
         return _bound_file(f"{path}={digest}", label)
     except OSError as error:
         raise DependencyCollectionError(f"{label} cannot be read") from error
+
+
+def _shared_compiler_configs(repo: Path, environment: dict[str, str]) -> tuple[FileBinding, ...]:
+    build_tools = Path(__file__).resolve().parents[1] / "build"
+    sys.path.insert(0, str(build_tools))
+    try:
+        import cargo_capacity_guard as guard
+    finally:
+        sys.path.remove(str(build_tools))
+    if not guard.__file__ or Path(guard.__file__).resolve() != build_tools / "cargo_capacity_guard.py":
+        raise DependencyCollectionError("shared Cargo configuration validator origin differs")
+    try:
+        selection = guard.validate_build_selection(repo, environment, require_default_compiler=True)
+    except RuntimeError as error:
+        raise DependencyCollectionError(str(error)) from error
+    return tuple(_binding(path, "Cargo configuration") for path in selection)
 
 
 def _new_run_id(repo: Path, before: set[str]) -> str:
@@ -265,12 +287,13 @@ def collect_shared_coverage(
     with root_coverage._root_lock(repo / REPORT_DIRECTORY / "root-nextest-producer.lock"):
         target = repo / "target/llvm-cov-target"
         environment = _remap_flags(root_coverage._child_environment(repo), svg_source)
-        _reject_shared_target_overrides(environment)
+        cargo = _cargo_command()
+        _reject_shared_target_overrides(environment, cargo)
+        compiler_configs = _shared_compiler_configs(repo, environment)
         environment["NEXTEST_EXPERIMENTAL_RECORD"] = "1"
         state = repo / "target/nextest-root-state"
         before = artifacts.recorded_run_ids(repo) if state.is_dir() else set()
         attempt = root_coverage._attempt_directory(repo)
-        cargo = _cargo_command()
         host, toolchain = _record_toolchain(attempt, repo, cargo, environment)
         target_cfg = _record_target_cfg(attempt, repo, host, environment, "rustc-target-cfg")
         metadata_command = paired_metadata_arguments(cargo, host)
@@ -304,7 +327,10 @@ def collect_shared_coverage(
         target_cfg_after = _record_target_cfg(attempt, repo, host, environment, "rustc-target-cfg-after")
         if target_cfg_after.digest != target_cfg.digest:
             raise DependencyCollectionError("Rust target cfg changed during shared coverage")
-        files = (metadata, events, archive_binding, toolchain, target_cfg, target_cfg_after, *profiles)
+        if _shared_compiler_configs(repo, environment) != compiler_configs:
+            raise DependencyCollectionError("Cargo configuration changed during shared coverage")
+        files = (metadata, events, archive_binding, toolchain, target_cfg, target_cfg_after,
+                 *compiler_configs, *profiles)
         _verify_stable(files)
         return Collection(
             cargo_metadata=metadata,
