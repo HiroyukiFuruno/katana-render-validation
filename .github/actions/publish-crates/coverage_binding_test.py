@@ -13,6 +13,7 @@ from gate import _load_owners
 SVG_SHA = "1" * 40
 BRIDGE_SHA = "2" * 40
 HTML_SHA = "3" * 40
+VALIDATION_SHA = "4" * 40
 SVG_ARCHIVE = "a" * 64
 BRIDGE_ARCHIVE = "b" * 64
 VERSION = "0.4.26"
@@ -43,6 +44,7 @@ class CoverageBindingTest(unittest.TestCase):
     def _receipt_payload(self, lock_sha: str) -> dict[str, object]:
         return {
             "schema": "krr-svg-html-candidate-coverage-v1",
+            "validationCommit": VALIDATION_SHA,
             "ownerCommits": {"svg": SVG_SHA, "bridge": BRIDGE_SHA, "html": HTML_SHA},
             "bridgeArchiveSha256": BRIDGE_ARCHIVE,
             "pair": {
@@ -196,6 +198,23 @@ class CoverageBindingTest(unittest.TestCase):
         with self.assertRaisesRegex(CoverageBindingError, "Cargo.lock differs"):
             bind_candidate_coverage("HiroyukiFuruno/katana-render-html", HTML_SHA, self.root,
                                     [{"name": "katana-render-html", "version": VERSION}], self.receipt)
+
+    def test_rejects_missing_or_invalid_validation_commit(self) -> None:
+        lock = self._lock()
+        lock_sha = hashlib.sha256(lock.read_bytes()).hexdigest()
+        for value in (None, "not-a-commit", "A" * 40):
+            with self.subTest(value=value):
+                payload = self._receipt_payload(lock_sha)
+                if value is None:
+                    del payload["validationCommit"]
+                else:
+                    payload["validationCommit"] = value
+                self.receipt.write_text(json.dumps(payload), encoding="utf8")
+                with self.assertRaisesRegex(CoverageBindingError, "coverage receipt shape differs|validation commit"):
+                    bind_candidate_coverage(
+                        "HiroyukiFuruno/katana-svg-engine", SVG_SHA, self.root,
+                        [{"name": "katana-svg-engine", "version": VERSION}], self.receipt,
+                    )
 
 
 if __name__ == "__main__":

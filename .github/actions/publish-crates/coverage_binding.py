@@ -131,8 +131,9 @@ def _receipt(path: Path) -> dict[str, Any]:
     schema = root.get("schema")
     if schema not in {"krr-svg-html-candidate-coverage-v1", "krr-svg-html-candidate-coverage-v2"}:
         raise CoverageBindingError("coverage receipt schema differs")
-    if set(root) != {"schema", "ownerCommits", "bridgeArchiveSha256", "pair"}:
+    if set(root) != {"schema", "validationCommit", "ownerCommits", "bridgeArchiveSha256", "pair"}:
         raise CoverageBindingError("coverage receipt shape differs")
+    _sha(root.get("validationCommit"), "validation commit", SHA1)
     commits = _object(root.get("ownerCommits"), "coverage owner commits")
     if set(commits) != {"svg", "bridge", "html"}:
         raise CoverageBindingError("coverage owner commit set differs")
