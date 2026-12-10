@@ -61,6 +61,107 @@ class PublishCratesTest(unittest.TestCase):
     def tearDown(self) -> None:
         self.temp.cleanup()
 
+    def write_renderer_workspace(self) -> None:
+        self.env["GITHUB_REPOSITORY"] = "HiroyukiFuruno/katana-svg-engine"
+        self.owner.write_bytes(Path(__file__).with_name("release-owners.json").read_bytes())
+        bridge = self.workspace / "crates" / "katana-diagram-bridge"
+        bridge.mkdir(parents=True)
+        (self.workspace / "Cargo.toml").write_text("[package]\n", encoding="utf-8")
+        (bridge / "Cargo.toml").write_text(
+            '[dependencies]\nkatana-svg-engine = { path = "../..", version = "=0.4.26" }\n',
+            encoding="utf-8",
+        )
+        svg = "path+file:///fixture#katana-svg-engine@0.4.26"
+        drawing = "path+file:///fixture#katana-diagram-bridge@0.1.0"
+        (self.root / "metadata.json").write_text(json.dumps({
+            "workspace_root": str(self.workspace),
+            "target_directory": str(self.workspace / "target"),
+            "workspace_members": [svg, drawing],
+            "packages": [
+                {"id": svg, "name": "katana-svg-engine", "version": "0.4.26",
+                 "manifest_path": str(self.workspace / "Cargo.toml"), "dependencies": []},
+                {"id": drawing, "name": "katana-diagram-bridge", "version": "0.1.0",
+                 "manifest_path": str(bridge / "Cargo.toml"),
+                 "dependencies": [{"name": "katana-svg-engine", "path": str(self.workspace), "req": "=0.4.26"}]},
+            ],
+        }), encoding="utf-8")
+
+    def test_owner_workspace_verifies_both_published_packages_together(self) -> None:
+        self.write_renderer_workspace()
+        with patch.object(publish_crates, "bind_candidate_coverage") as bind_paired:
+            result = self.invoke("check")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "package --locked --registry crates-io -p katana-svg-engine -p katana-diagram-bridge",
+            self.log.read_text(encoding="utf-8").splitlines(),
+        )
+        bind_paired.assert_not_called()
+
+    def test_owner_workspace_rejects_unbound_path_versions_before_packaging(self) -> None:
+        self.write_renderer_workspace()
+        bridge = self.workspace / "crates" / "katana-diagram-bridge" / "Cargo.toml"
+        bridge.write_text(
+            '[dependencies]\nkatana-svg-engine = { path = "../..", version = "0.4.26" }\n',
+            encoding="utf-8",
+        )
+        result = self.invoke("check")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("external git/path dependency", result.stderr)
+        self.assertNotIn("package --locked", self.log.read_text(encoding="utf-8"))
+
+    def test_owner_workspace_rejects_paired_receipt(self) -> None:
+        self.write_renderer_workspace()
+        result = self.invoke("check", receipt="does-not-exist.json")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("owner-workspace publication does not accept paired coverage", result.stderr)
+        self.assertNotIn("package --locked", self.log.read_text(encoding="utf-8"))
+
+    def test_owner_workspace_binds_dependency_to_published_archive(self) -> None:
+        digest = "d" * 64
+        dependency = {"name": "katana-svg-engine", "source": publish_crates.CRATES_IO_SOURCE,
+                      "req": "=0.4.26", "path": None}
+        lock = self.workspace / "Cargo.lock"
+        source = publish_crates.CRATES_IO_SOURCE
+        lock.write_text(
+            f'[[package]]\nname = "katana-svg-engine"\nversion = "0.4.26"\n'
+            f'source = "{source}"\nchecksum = "{digest}"\n',
+            encoding="utf-8",
+        )
+        packages = [{"name": "katana-render-html", "dependencies": [dependency]}]
+        with patch.object(publish_crates, "_verify_registry_checksum") as verify:
+            publish_crates.verify_owner_registry_dependencies(self.workspace, packages)
+        verify.assert_called_once_with("katana-svg-engine", "0.4.26", digest, download=True)
+        with self.assertRaisesRegex(publish_crates.PublicationError, "crates.io version"):
+            publish_crates.verify_owner_registry_dependencies(
+                self.workspace, [{"dependencies": [{**dependency, "source": "registry+https://foreign.invalid"}]}],
+            )
+        lock.write_text(lock.read_text().replace(source, "registry+https://foreign.invalid"), encoding="utf-8")
+        with self.assertRaisesRegex(publish_crates.CoverageBindingError, "source is not crates.io"):
+            publish_crates.verify_owner_registry_dependencies(self.workspace, packages)
+
+    def test_owner_workspace_refuses_to_publish_after_mismatched_existing_predecessor(self) -> None:
+        self.write_renderer_workspace()
+        package = self.workspace / "target" / "package"
+        package.mkdir(parents=True)
+        (package / "katana-svg-engine-0.4.26.crate").write_bytes(b"workspace SVG")
+        (package / "katana-diagram-bridge-0.1.0.crate").write_bytes(b"workspace Bridge")
+        row = {"name": "katana-svg-engine", "vers": "0.4.26", "yanked": False, "cksum": "0" * 64}
+        packages = [{"name": "katana-svg-engine", "version": "0.4.26"},
+                    {"name": "katana-diagram-bridge", "version": "0.1.0"}]
+        with (patch.dict(os.environ, {"CARGO_REGISTRY_TOKEN": "opaque-test-token"}),
+              patch.object(publish_crates, "urlopen", side_effect=lambda *_args, **_kwargs: BytesIO(json.dumps(row).encode())),
+              patch.object(publish_crates, "_run_cargo") as cargo):
+            with self.assertRaisesRegex(publish_crates.PublicationError, "published bytes differ"):
+                publish_crates.publish(self.workspace, packages, checked_target=package.parent)
+        cargo.assert_not_called()
+
+    def test_unregistered_bridge_repository_cannot_publish_separately(self) -> None:
+        with self.assertRaisesRegex(publish_crates.PublicationError, "repository is not registered"):
+            publish_crates.load_owner(
+                Path(__file__).with_name("release-owners.json"),
+                "HiroyukiFuruno/katana-diagram-bridge",
+            )
+
     def test_published_version_must_match_packaged_bytes(self) -> None:
         target = self.root / "target"
         package = target / "package"
@@ -153,13 +254,17 @@ class PublishCratesTest(unittest.TestCase):
             }
         }), encoding="utf-8")
 
-    def invoke(self, command: str, *, token: str | None = None, package: str | None = None) -> subprocess.CompletedProcess[str]:
+    def invoke(
+        self, command: str, *, token: str | None = None, package: str | None = None, receipt: str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
         environment = self.env.copy()
         if token is not None:
             environment["CARGO_REGISTRY_TOKEN"] = token
         arguments = ["python3", str(MODULE_PATH), command, "--owners", str(self.owner)]
         if package is not None:
             arguments.extend(["--package", package])
+        if receipt is not None:
+            arguments.extend(["--coverage-receipt", receipt])
         with patch.dict(os.environ, environment, clear=True):
             output = StringIO()
             errors = StringIO()
@@ -192,7 +297,7 @@ class PublishCratesTest(unittest.TestCase):
         result = self.invoke("check")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('"command":"check"', result.stdout)
-        self.assertIn("package --locked -p drawio-assets", self.log.read_text())
+        self.assertIn("package --locked --registry crates-io -p drawio-assets", self.log.read_text())
 
     def test_publish_preserves_owner_order_and_skips_existing(self) -> None:
         self.write_metadata()
@@ -244,7 +349,7 @@ class PublishCratesTest(unittest.TestCase):
         self.write_metadata()
         result = self.invoke("check", package="drawio-assets")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.log.read_text(encoding="utf-8").count("package --locked -p drawio-assets"), 1)
+        self.assertEqual(self.log.read_text(encoding="utf-8").count("package --locked --registry crates-io -p drawio-assets"), 1)
 
     def test_package_rejects_unregistered_name(self) -> None:
         self.write_metadata()

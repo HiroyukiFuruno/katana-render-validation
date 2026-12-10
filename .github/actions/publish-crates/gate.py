@@ -83,8 +83,10 @@ def _load_owners(path: Path, repository: str) -> tuple[list[str], list[str], lis
         raise GateError("release owner registry is unavailable or invalid") from error
     registry = _object(payload, "release owner registry")
     entry = _object(registry.get(repository), "release owner entry")
-    if set(entry) - {"packages", "manifests", "checks", "mergedPrChecks"} or any(key not in entry for key in ("packages", "manifests", "checks")):
+    if set(entry) - {"packages", "manifests", "checks", "mergedPrChecks", "coverageMode"} or any(key not in entry for key in ("packages", "manifests", "checks")):
         raise GateError("release owner entry fields differ from the fixed schema")
+    if "coverageMode" in entry and entry["coverageMode"] not in ("paired", "owner-workspace"):
+        raise GateError("release owner coverage mode differs from the fixed schema")
     merged: dict[str, list[str]] = {}
     if "mergedPrChecks" in entry:
         merged_value = _object(entry["mergedPrChecks"], "merged PR checks")
