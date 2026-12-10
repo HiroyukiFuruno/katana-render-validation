@@ -37,6 +37,10 @@ on:
         description: Validation commit pinned by both SVG and HTML
         required: true
         type: string
+    outputs:
+      release-receipt-artifact-id:
+        description: The immutable checked release receipt in this workflow run
+        value: ${{ jobs.coverage.outputs.release-receipt-artifact-id }}
 
 permissions:
   contents: read
@@ -46,6 +50,8 @@ jobs:
     name: SVG and HTML release candidate coverage (Linux x64)
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    outputs:
+      release-receipt-artifact-id: ${{ steps.receipt.outputs.artifact-id }}
     env:
       __CARGO_TEMPORARY_BUILD_DIR_NEW_LAYOUT_OPT_OUT: '1'
       CARGO_INCREMENTAL: '0'
@@ -111,13 +117,19 @@ jobs:
             --html-repo "$GITHUB_WORKSPACE/html" \
             --validation-commit "$VALIDATION_COMMIT" \
             --output "$RUNNER_TEMP/krr-svg-html-candidate-coverage"
+      - name: Upload the checked release receipt
+        id: receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: svg-html-release-receipt-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: ${{ runner.temp }}/krr-svg-html-candidate-coverage/result.json
       - name: Upload checked packages and coverage evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: svg-html-release-candidate-coverage-${{ github.run_attempt }}
           if-no-files-found: error
           path: |
-            ${{ runner.temp }}/krr-svg-html-candidate-coverage/result.json
             ${{ runner.temp }}/krr-svg-html-candidate-coverage/published-locked-dependencies.json
             ${{ runner.temp }}/krr-svg-html-candidate-coverage/svg-candidate/result.json
             ${{ runner.temp }}/krr-svg-html-candidate-coverage/bridge-candidate/result.json
