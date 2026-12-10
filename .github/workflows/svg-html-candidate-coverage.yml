@@ -108,6 +108,7 @@ jobs:
         with:
           tool: cargo-nextest@0.9.148,cargo-llvm-cov@0.9.4
       - name: Package and measure the locked candidates
+        id: measure
         env:
           VALIDATION_COMMIT: ${{ inputs.validation-commit }}
         run: |
@@ -117,6 +118,78 @@ jobs:
             --html-repo "$GITHUB_WORKSPACE/html" \
             --validation-commit "$VALIDATION_COMMIT" \
             --output "$RUNNER_TEMP/krr-svg-html-candidate-coverage"
+      - name: Report paired coverage failure
+        if: ${{ failure() && steps.measure.outcome == 'failure' }}
+        continue-on-error: true
+        env:
+          COVERAGE_OUTPUT: ${{ runner.temp }}/krr-svg-html-candidate-coverage
+        run: |
+          python3 - "$COVERAGE_OUTPUT" <<'PY'
+          import json
+          import re
+          import sys
+          from pathlib import Path
+
+          root = Path(sys.argv[1]).resolve()
+          stages = [
+              "package-svg", "stage-svg", "package-bridge", "stage-bridge", "paired-coverage",
+              "pair/host-rustc", "pair/host-target-libdir", "pair/html-locked-metadata",
+              "pair/resolve-shared-workspace", "pair/admit-shared-workspace-lock",
+              "pair/collect-shared",
+          ]
+          attempts = root / "pair/workspace/tmp/quality/standalone-performance-coverage/root-nextest-attempts"
+          for attempt in sorted(attempts.glob("*")):
+              if re.fullmatch(r"[0-9a-f-]{36}", attempt.name) and attempt.resolve() == attempt:
+                  stages.extend(str(attempt.relative_to(root) / step) for step in (
+                      "llvm-cov-version", "nextest-version", "rustc-version", "metadata-before",
+                      "tests", "nextest-export", "metadata-after",
+                  ))
+
+          def tail(path, limit):
+              if not path.is_file() or path.resolve() != path:
+                  return ""
+              with path.open("rb") as stream:
+                  stream.seek(max(0, path.stat().st_size - limit))
+                  return stream.read(limit).decode(errors="replace")
+
+          failed = []
+          for stage in stages:
+              stage_dir = root / stage
+              try:
+                  result = json.loads(tail(stage_dir / "result.json", 1024))
+              except (ValueError, OSError):
+                  continue
+              if (not isinstance(result, dict) or set(result) != {"exit", "seconds"}
+                      or type(result["exit"]) is not int or result["exit"] == 0):
+                  continue
+              diagnostic = tail(stage_dir / "stderr.raw", 65536) + "\n" + tail(stage_dir / "stdout.raw", 65536)
+              diagnostic = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", diagnostic)
+              categories = [
+                  label for label, pattern in (
+                      ("disk-space", r"no space left on device|disk quota exceeded"),
+                      ("compiler", r"could not compile|error\[E[0-9]{4}\]"),
+                      ("missing-file", r"no such file or directory|couldn.t read"),
+                      ("test-results", r"test run failed|tests failed|test result: FAILED"),
+                      ("coverage", r"uncovered|unmeasured|llvm-cov export"),
+                      ("capacity-guard", r"capacity admission|capacity limit|capacity guard"),
+                      ("archive", r"archive.*failed|failed to export"),
+                  ) if re.search(pattern, diagnostic, re.IGNORECASE)
+              ]
+              failures = re.findall(
+                  r"(?m)^\s*(?:FAIL|TIMEOUT|ABORT)\s+\[\s*[0-9.]+s\]\s+\(\s*\d+/\d+\)\s+"
+                  r"katana-(?:svg-engine|render-html)(?:::[A-Za-z0-9_-]+)?"
+                  r"\s+([A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*){1,12})\s*$",
+                  diagnostic,
+              )
+              failed.append({
+                  "stage": stage,
+                  "exit": result["exit"],
+                  "categories": categories,
+                  "rustErrorCodes": sorted(set(re.findall(r"\berror\[(E[0-9]{4})\]", diagnostic))),
+                  "failedCases": sorted(set(failures))[:20],
+              })
+          print(json.dumps({"schema": "krr-native-coverage-failure-projection-v1", "failedStages": failed}, sort_keys=True))
+          PY
       - name: Upload the checked release receipt
         id: receipt
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
