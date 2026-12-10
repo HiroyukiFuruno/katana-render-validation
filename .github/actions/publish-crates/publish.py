@@ -15,7 +15,13 @@ from typing import Any
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from coverage_binding import CoverageBinding, CoverageBindingError, bind_candidate_coverage
+from coverage_binding import (
+    CRATES_IO_SOURCE,
+    CoverageBinding,
+    CoverageBindingError,
+    bind_candidate_coverage,
+    locked_crates_io_checksums,
+)
 
 
 SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -269,6 +275,23 @@ def verify_registry_archive(target: Path, name: str, version: str, *, download: 
     return digest
 
 
+def verify_owner_registry_dependencies(workspace: Path, packages: list[dict[str, Any]]) -> None:
+    dependencies: set[tuple[str, str]] = set()
+    for package in packages:
+        for dependency in package["dependencies"]:
+            name = dependency.get("name")
+            if not isinstance(name, str) or not name.startswith("katana-") or dependency.get("path") is not None:
+                continue
+            requirement = dependency.get("req")
+            if (dependency.get("source") != CRATES_IO_SOURCE or not isinstance(requirement, str)
+                    or not requirement.startswith("=") or not VERSION.fullmatch(requirement[1:])):
+                raise PublicationError(f"owner dependency must pin a crates.io version: {name}")
+            dependencies.add((name, requirement[1:]))
+    if dependencies:
+        for (name, version), digest in locked_crates_io_checksums(workspace, dependencies).items():
+            _verify_registry_checksum(name, version, digest, download=True)
+
+
 def _verify_candidate_package(
     target: Path, packages: list[dict[str, Any]], binding: CoverageBinding,
 ) -> None:
@@ -291,18 +314,22 @@ def package_check(workspace: Path, names: list[str]) -> None:
         raise PublicationError(f"cargo package failed for {', '.join(names)}")
 
 
-def check(workspace: Path, packages: list[dict[str, Any]]) -> list[str]:
+def check(workspace: Path, packages: list[dict[str, Any]], *, checked_target: Path | None) -> list[str]:
     package_check(workspace, [str(package["name"]) for package in packages])
     published: list[str] = []
     for package in packages:
         name = str(package["name"])
         version = str(package["version"])
         if _published(name, version):
+            if checked_target is not None:
+                verify_registry_archive(checked_target, name, version, download=True)
             published.append(name)
     return published
 
 
-def publish(workspace: Path, packages: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
+def publish(
+    workspace: Path, packages: list[dict[str, Any]], *, checked_target: Path | None = None,
+) -> tuple[list[str], list[str]]:
     if not os.environ.get("CARGO_REGISTRY_TOKEN"):
         raise PublicationError("CARGO_REGISTRY_TOKEN is required only for publish")
     attempts = int(os.environ.get("PUBLISH_ATTEMPTS", "3"))
@@ -310,12 +337,16 @@ def publish(workspace: Path, packages: list[dict[str, Any]]) -> tuple[list[str],
     visibility_delay = int(os.environ.get("PUBLISH_VISIBILITY_DELAY_SECONDS", "10"))
     if attempts < 1 or delay < 0 or visibility_delay < 0:
         raise PublicationError("invalid publication retry settings")
+    checked_digests = {package["name"]: _package_archive_checksum(checked_target, package["name"], package["version"])
+                       for package in packages} if checked_target is not None else {}
     already_published: list[str] = []
     newly_published: list[str] = []
     for package in packages:
         name = str(package["name"])
         version = str(package["version"])
         if _published(name, version):
+            if name in checked_digests:
+                _verify_registry_checksum(name, version, checked_digests[name], download=True)
             already_published.append(name)
             continue
         for attempt in range(1, attempts + 1):
@@ -334,6 +365,8 @@ def publish(workspace: Path, packages: list[dict[str, Any]]) -> tuple[list[str],
                 time.sleep(10)
         else:
             raise PublicationError(f"published crate did not become visible: {name}")
+        if name in checked_digests:
+            _verify_registry_checksum(name, version, checked_digests[name], download=True)
     return already_published, newly_published
 
 
@@ -355,17 +388,21 @@ def main(argv: list[str] | None = None) -> int:
         owner_workspace = coverage_mode == "owner-workspace"
         if args.package and args.package not in names:
             raise PublicationError(f"package is not registered for repository: {args.package}")
-        if args.package and not owner_workspace:
+        if args.package and owner_workspace and len(names) > 1:
+            raise PublicationError("individually selecting a package would omit its workspace release checks")
+        if args.package:
             selected = names.index(args.package)
             names = [names[selected]]
             manifests = [manifests[selected]]
         metadata = cargo_metadata(workspace)
         packages = resolve_packages(workspace, metadata, names, manifests, owner_workspace=owner_workspace)
-        if args.package and owner_workspace:
-            packages = [package for package in packages if package["name"] == args.package]
         receipt = Path(args.coverage_receipt) if args.coverage_receipt else None
         if owner_workspace and receipt is not None:
             raise PublicationError("owner-workspace publication does not accept paired coverage")
+        checked_target: Path | None = None
+        if owner_workspace:
+            checked_target = Path(metadata["target_directory"]).resolve()
+            verify_owner_registry_dependencies(workspace, packages)
         binding = (None if owner_workspace else
                    bind_candidate_coverage(repository, source_sha, workspace, packages, receipt))
         if binding is not None:
@@ -381,12 +418,12 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"publishedChecksums": checksums}, separators=(",", ":")))
             return 0
         if args.command == "check":
-            already_published = check(workspace, packages)
+            already_published = check(workspace, packages, checked_target=checked_target)
             if binding is not None:
                 _verify_candidate_package(Path(metadata["target_directory"]), packages, binding)
             newly_published: list[str] = []
         else:
-            already_published, newly_published = publish(workspace, packages)
+            already_published, newly_published = publish(workspace, packages, checked_target=checked_target)
         print(json.dumps({"command": args.command, "packages": [item["name"] for item in packages], "already_published": already_published, "newly_published": newly_published}, separators=(",", ":")))
         return 0
     except (KeyError, OSError, CoverageBindingError, PublicationError) as error:

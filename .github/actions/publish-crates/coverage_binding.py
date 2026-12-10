@@ -107,6 +107,14 @@ def _registry_row(lock: dict[str, Any], name: str, version: str) -> dict[str, An
     return row
 
 
+def locked_crates_io_checksums(
+    workspace: Path, dependencies: set[tuple[str, str]],
+) -> dict[tuple[str, str], str]:
+    lock, _ = _cargo_lock(workspace)
+    return {(name, version): _registry_row(lock, name, version)["checksum"]
+            for name, version in sorted(dependencies)}
+
+
 def _single_registry_row(lock: dict[str, Any], name: str) -> dict[str, Any]:
     rows = _lock_rows(lock, name)
     if len(rows) != 1:
