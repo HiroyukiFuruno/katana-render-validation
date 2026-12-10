@@ -317,7 +317,7 @@ jobs:
               "llvmExitFiles": llvm_exit_files,
           }, sort_keys=True))
           PY
-      - name: Project missing dependency artifact
+      - name: Project SVG uncovered coverage ranges
         if: >-
           failure() && github.event_name == 'workflow_dispatch' &&
           github.ref == 'refs/heads/release/svg-html-effective-dependency-observation' &&
@@ -326,111 +326,150 @@ jobs:
         env:
           COVERAGE_OUTPUT: ${{ runner.temp }}/krr-svg-html-candidate-coverage
         run: |
-          python3 -B - "$COVERAGE_OUTPUT" <<'PY'
-          import hashlib
+          python3 -B - "$COVERAGE_OUTPUT" "$GITHUB_WORKSPACE" <<'PY'
           import json
+          import os
+          import posixpath
           import re
+          import subprocess
           import sys
           from pathlib import Path
 
-          def identity(row):
-              name, version = row["name"], row["version"]
-              if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", name) or not re.fullmatch(
-                  r"[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]{0,50}", version
-              ):
-                  raise ValueError
-              return {"name": name, "version": version}
+          VIRTUAL_ROOT = "/krr/coverage/katana-svg-engine"
+          RELATIVE_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./-]*\.rs$")
 
-          def summarize(locals_):
-              packages = locals_["packages"]
-              root = locals_["root_id"]
-              missing = locals_["reachable"] - {root} - locals_["compiler_features"].keys()
-              rows = []
-              for dependency_id in sorted(missing)[:20]:
-                  package = packages[dependency_id]
-                  parents = []
-                  for parent_id, edges in locals_["edge_map"].items():
-                      for alias, target_id, kinds in edges:
-                          if target_id != dependency_id:
-                              continue
-                          if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", alias):
-                              raise ValueError
-                          parent = packages[parent_id]
-                          units = locals_["compiler_features"].get(parent_id, set())
-                          if parent_id == root:
-                              features = {feature for event in locals_["artifacts"].get(root, [])
-                                          if event["target"]["kind"] in (["lib"], ["rlib"])
-                                          and event["profile"]["test"] is False
-                                          for feature in event["features"]}
-                          else:
-                              features = {feature for _, _, active in units for feature in active}
-                          features = sorted(f for f in features if re.fullmatch(r"[A-Za-z0-9_.+-]{1,80}", f))
-                          declarations = [
-                              {"kind": decl.get("kind") or "normal", "optional": decl["optional"],
-                               "targeted": decl.get("target") is not None}
-                              for decl in parent.get("dependencies", [])
-                              if decl.get("name") == package["name"]
-                              and (decl.get("rename") or decl["name"]).replace("-", "_") == alias
-                              and (decl.get("kind") or "normal") in ("normal", "build", "dev")
-                              and type(decl.get("optional")) is bool
-                          ]
-                          parents.append({"crate": identity(parent), "alias": alias,
-                                          "kinds": sorted({kind for kind, _ in kinds if kind in ("normal", "build")}),
-                                          "artifactUnits": len(units), "features": features[:64],
-                                          "declarations": declarations[:10]})
-                  rows.append({"crate": identity(package), "parents": parents[:20]})
-              return {"status": "missing-compiler-artifact", "missing": rows,
-                      "missingCount": len(missing), "reachable": len(locals_["reachable"]),
-                      "compiled": len(locals_["compiler_features"])}
+          def tracked_sources(root: Path) -> frozenset[str]:
+              result = subprocess.run(
+                  ["git", "ls-files", "-z", "--", "*.rs"],
+                  cwd=root,
+                  capture_output=True,
+                  check=False,
+              )
+              if result.returncode != 0:
+                  return frozenset()
+              values = set()
+              for raw in result.stdout.split(b"\0"):
+                  if not raw:
+                      continue
+                  name = raw.decode("utf-8", "strict").replace(os.sep, "/")
+                  if RELATIVE_RE.fullmatch(name) and posixpath.normpath(name) == name:
+                      values.add(name)
+              return frozenset(values)
 
-          def project():
-              root = Path(sys.argv[1]).resolve()
-              workspace = root / "pair/workspace"
-              sys.path.insert(0, str(Path.cwd() / "html/node_modules/katana-render-validation/scripts/release"))
-              from native_nextest_coverage_commands import REPORT_DIRECTORY
-              from native_nextest_dependency_pair_gate import _receipt_binding
-              from native_coverage_cargo_artifact import CargoCoverageArtifactError, verify_resolved_dependency_closure
-
-              receipt_path = root / "pair/shared-collection.json"
-              if receipt_path.resolve(strict=True) != receipt_path or receipt_path.stat().st_size > 524288:
-                  raise ValueError
-              receipt = json.loads(receipt_path.read_bytes())
-              if receipt.get("schema") != "krr-native-dependency-collection-v1":
-                  raise ValueError
-              reports = workspace / REPORT_DIRECTORY / "root-nextest-attempts"
-              event_row = receipt["cargo_events"]
-              attempt = Path(event_row["path"]).parent.parent
-              if attempt.parent != reports or attempt.resolve(strict=True) != attempt:
-                  raise ValueError
-              events = _receipt_binding(event_row, attempt, "Cargo machine events")
-              metadata = _receipt_binding(receipt["cargo_metadata"], attempt, "Cargo metadata")
-              manifest = workspace / "svg/Cargo.toml"
-              selected = [row for row in json.loads(metadata.path.read_bytes())["packages"]
-                          if row["manifest_path"] == str(manifest) and row["source"] is None]
-              if len(selected) != 1 or selected[0]["name"] != "katana-svg-engine":
-                  raise ValueError
-              lock = workspace / "Cargo.lock"
+          def report_projection(scope: str, report_path: Path, tracked: frozenset[str], summary) -> dict[str, object]:
+              if not report_path.is_file() or report_path.is_symlink() or report_path.resolve() != report_path:
+                  return {"status": "missing", "files": [], "invalidMappings": 0}
               try:
-                  verify_resolved_dependency_closure(
-                      metadata=metadata, events=events, lockfile=lock, package=selected[0]["name"],
-                      version=selected[0]["version"], manifest=manifest,
-                      lock_sha256=hashlib.sha256(lock.read_bytes()).hexdigest(),
-                  )
-              except CargoCoverageArtifactError as error:
-                  if str(error) == "resolved dependency lacks a compiler artifact":
-                      trace = error.__traceback__
-                      while trace is not None:
-                          if trace.tb_frame.f_code is verify_resolved_dependency_closure.__code__:
-                              return summarize(trace.tb_frame.f_locals)
-                          trace = trace.tb_next
-                  return {"status": "unclassified"}
-              return {"status": "no-missing-compiler-artifact"}
+                  report = json.loads(report_path.read_bytes())
+                  data = report["data"]
+                  if not isinstance(data, list):
+                      raise ValueError
+              except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+                  return {"status": "invalid", "files": [], "invalidMappings": 1}
+              files: list[dict[str, object]] = []
+              total_count = 0
+              total_covered = 0
+              invalid = 0
+              for item in data:
+                  if not isinstance(item, dict) or not isinstance(item.get("files"), list):
+                      invalid += 1
+                      continue
+                  for entry in item["files"]:
+                      if not isinstance(entry, dict) or not isinstance(entry.get("filename"), str):
+                          invalid += 1
+                          continue
+                      filename = entry["filename"]
+                      normalized = posixpath.normpath(filename)
+                      prefix = VIRTUAL_ROOT + "/"
+                      if not normalized.startswith(prefix):
+                          continue
+                      relative = normalized[len(prefix):]
+                      if (
+                          not RELATIVE_RE.fullmatch(relative)
+                          or posixpath.normpath(relative) != relative
+                          or any(part in ("", ".", "..") for part in relative.split("/"))
+                          or relative not in tracked
+                      ):
+                          invalid += 1
+                          continue
+                      try:
+                          count, covered = summary(entry.get("summary"), f"{scope} {relative}")
+                      except Exception:
+                          invalid += 1
+                          continue
+                      total_count += count
+                      total_covered += covered
+                      if count == covered:
+                          continue
+                      starts: list[int] = []
+                      segments = entry.get("segments")
+                      if isinstance(segments, list):
+                          for segment in segments:
+                              if (
+                                  isinstance(segment, list)
+                                  and len(segment) == 6
+                                  and type(segment[0]) is int
+                                  and type(segment[1]) is int
+                                  and type(segment[2]) is int
+                                  and type(segment[3]) is bool
+                                  and type(segment[4]) is bool
+                                  and type(segment[5]) is bool
+                                  and segment[0] > 0
+                                  and segment[1] > 0
+                                  and segment[2] == 0
+                                  and segment[3] is True
+                                  and segment[4] is True
+                                  and segment[5] is False
+                              ):
+                                  starts.append(segment[0])
+                      files.append({
+                          "path": relative,
+                          "lineCount": count,
+                          "covered": covered,
+                          "uncovered": count - covered,
+                          "zeroCountRegionStarts": sorted(set(starts))[:64],
+                      })
+              return {
+                  "status": "ok",
+                  "files": sorted(files, key=lambda value: value["path"]),
+                  "lineCount": total_count,
+                  "covered": total_covered,
+                  "uncovered": total_count - total_covered,
+                  "invalidMappings": invalid,
+              }
 
+          output_root = Path(sys.argv[1]).resolve()
+          svg_root = Path(sys.argv[2]) / "svg"
+          tracked = tracked_sources(svg_root)
+          release_root = Path.cwd() / "html/node_modules/katana-render-validation/scripts/release"
+          sys.path.insert(0, str(release_root))
           try:
-              projection = project()
+              from native_coverage_result import _summary_line_counts
           except Exception:
-              projection = {"status": "unclassified"}
-          print(json.dumps({"schema": "krr-native-missing-compiler-artifact-v1", **projection}, sort_keys=True))
+              _summary_line_counts = None
+
+          scopes: dict[str, dict[str, object]] = {}
+          for scope in ("owner", "consumer", "combined"):
+              if _summary_line_counts is None:
+                  scopes[scope] = {"status": "projection-unavailable", "files": []}
+                  continue
+              scopes[scope] = report_projection(
+                  scope,
+                  output_root / "pair/verification" / scope / "llvm-cov-export.stdout",
+                  tracked,
+                  _summary_line_counts,
+              )
+          projection = {
+              "schema": "krr-svg-coverage-uncovered-projection-v1",
+              "virtualRoot": VIRTUAL_ROOT,
+              "sourceInventoryCount": len(tracked),
+              "scopes": scopes,
+          }
+          destination = output_root / "svg-coverage-diagnostic.json"
+          with destination.open("xb") as stream:
+              json.dump(projection, stream, sort_keys=True, separators=(",", ":"))
+              stream.write("\n")
+          print(json.dumps(projection, sort_keys=True, separators=(",", ":")))
           PY
       - name: Upload the checked release receipt
         id: receipt
@@ -440,6 +479,9 @@ jobs:
           if-no-files-found: error
           path: ${{ runner.temp }}/krr-svg-html-candidate-coverage/result.json
       - name: Upload checked packages and coverage evidence
+        if: >-
+          github.event_name != 'workflow_dispatch' ||
+          github.ref != 'refs/heads/release/svg-html-effective-dependency-observation'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: svg-html-release-candidate-coverage-${{ github.run_attempt }}
@@ -453,3 +495,13 @@ jobs:
             ${{ runner.temp }}/krr-svg-html-candidate-coverage/pair/result.json
             ${{ runner.temp }}/krr-svg-html-candidate-coverage/pair/workspace/Cargo.lock
             ${{ runner.temp }}/krr-svg-html-candidate-coverage/pair/verification/*/llvm-cov-export.stdout
+      - name: Upload SVG coverage diagnostic projection
+        if: >-
+          failure() && github.event_name == 'workflow_dispatch' &&
+          github.ref == 'refs/heads/release/svg-html-effective-dependency-observation' &&
+          steps.measure.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: svg-coverage-diagnostic-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: ${{ runner.temp }}/krr-svg-html-candidate-coverage/svg-coverage-diagnostic.json
