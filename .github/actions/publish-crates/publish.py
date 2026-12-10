@@ -14,6 +14,8 @@ import tomllib
 from typing import Any
 from urllib.request import Request, urlopen
 
+from coverage_binding import CoverageBinding, CoverageBindingError, bind_candidate_coverage
+
 
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+\Z")
@@ -163,12 +165,17 @@ def _published(workspace: Path, package: str, version: str) -> bool:
     return result.returncode == 0
 
 
-def verify_registry_archive(target: Path, name: str, version: str) -> str:
+def _package_archive_checksum(target: Path, name: str, version: str) -> str:
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{3,63}", name) or not VERSION.fullmatch(version):
         raise PublicationError("invalid crate identity for registry verification")
     archive = target / "package" / f"{name}-{version}.crate"
     with archive.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _verify_registry_checksum(name: str, version: str, digest: str, *, download: bool = False) -> None:
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{3,63}", name) or not VERSION.fullmatch(version):
+        raise PublicationError("invalid crate identity for registry verification")
     request = Request(f"https://index.crates.io/{name[:2]}/{name[2:4]}/{name}", headers={
         "User-Agent": "KatanA owner publication verification",
         "Cache-Control": "no-cache",
@@ -182,7 +189,34 @@ def verify_registry_archive(target: Path, name: str, version: str) -> str:
     if (len(matches) != 1 or matches[0].get("yanked") is not False
             or matches[0].get("name") != name or matches[0].get("cksum") != digest):
         raise PublicationError(f"published bytes differ from the verified package: {name} {version}")
+    if download:
+        url = f"https://static.crates.io/crates/{name}/{name}-{version}.crate"
+        try:
+            with urlopen(Request(url, headers={"Cache-Control": "no-cache"}), timeout=30) as archive:
+                received = hashlib.file_digest(archive, "sha256").hexdigest()
+        except OSError as error:
+            raise PublicationError(f"public crate download could not be verified for {name}") from error
+        if received != digest:
+            raise PublicationError(f"downloaded bytes differ from the verified package: {name} {version}")
+
+
+def verify_registry_archive(target: Path, name: str, version: str, *, download: bool = False) -> str:
+    digest = _package_archive_checksum(target, name, version)
+    _verify_registry_checksum(name, version, digest, download=download)
     return digest
+
+
+def _verify_candidate_package(
+    target: Path, packages: list[dict[str, Any]], binding: CoverageBinding,
+) -> None:
+    if binding.own_package is None:
+        return
+    package = next((item for item in packages if item["name"] == binding.own_package), None)
+    if package is None:
+        raise PublicationError("paired coverage owns a different package")
+    checksum = _package_archive_checksum(target, package["name"], package["version"])
+    if checksum != binding.own_sha256:
+        raise PublicationError(f"local package differs from paired coverage: {binding.own_package}")
 
 
 def package_check(workspace: Path, package: str) -> None:
@@ -242,6 +276,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("command", choices=("check", "publish", "verify"))
     parser.add_argument("--owners", type=Path, default=Path(__file__).with_name("release-owners.json"))
     parser.add_argument("--package")
+    parser.add_argument("--coverage-receipt", default="")
     args = parser.parse_args(argv)
     try:
         repository = os.environ["GITHUB_REPOSITORY"]
@@ -263,20 +298,30 @@ def main(argv: list[str] | None = None) -> int:
         if len(target_versions) != 1 or not all(isinstance(version, str) for version in target_versions):
             raise PublicationError("release packages do not have one release version")
         packages = resolve_packages(workspace, metadata, names, manifests, next(iter(target_versions)))
+        receipt = Path(args.coverage_receipt) if args.coverage_receipt else None
+        binding = bind_candidate_coverage(repository, source_sha, workspace, packages, receipt)
+        if binding is not None:
+            for name, version, checksum in binding.prerequisites:
+                _verify_registry_checksum(name, version, checksum, download=True)
+            if args.command != "check":
+                _verify_candidate_package(Path(metadata["target_directory"]), packages, binding)
         if args.command == "verify":
             target = Path(metadata["target_directory"])
-            checksums = {entry["name"]: verify_registry_archive(target, entry["name"], entry["version"])
+            checksums = {entry["name"]: verify_registry_archive(target, entry["name"], entry["version"],
+                                                                download=binding is not None)
                          for entry in packages}
             print(json.dumps({"publishedChecksums": checksums}, separators=(",", ":")))
             return 0
         if args.command == "check":
             already_published = check(workspace, packages)
+            if binding is not None:
+                _verify_candidate_package(Path(metadata["target_directory"]), packages, binding)
             newly_published: list[str] = []
         else:
             already_published, newly_published = publish(workspace, packages)
         print(json.dumps({"command": args.command, "packages": [item["name"] for item in packages], "already_published": already_published, "newly_published": newly_published}, separators=(",", ":")))
         return 0
-    except (KeyError, OSError, PublicationError) as error:
+    except (KeyError, OSError, CoverageBindingError, PublicationError) as error:
         print(f"publish check failed: {error}", file=os.sys.stderr)
         return 1
 

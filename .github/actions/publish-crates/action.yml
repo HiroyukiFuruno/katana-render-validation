@@ -10,6 +10,9 @@ inputs:
   package:
     description: Optionally select one package from the owner's release plan
     required: false
+  paired-coverage-artifact-id:
+    description: Immutable receipt artifact ID from the paired coverage job in this workflow run
+    required: false
 runs:
   using: composite
   steps:
@@ -21,11 +24,29 @@ runs:
       run: |
         case "$PUBLICATION_MODE" in check|publish) ;; *) exit 2 ;; esac
         python3 -B "$GITHUB_ACTION_PATH/gate.py"
+    - name: Select the paired coverage receipt destination
+      id: candidate-receipt
+      if: inputs.paired-coverage-artifact-id != ''
+      shell: bash
+      env:
+        ARTIFACT_ID: ${{ inputs.paired-coverage-artifact-id }}
+      run: |
+        [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]] || exit 2
+        directory="$RUNNER_TEMP/krr-crate-release-receipt-$GITHUB_RUN_ATTEMPT"
+        mkdir "$directory"
+        printf 'directory=%s\nfile=%s/result.json\n' "$directory" "$directory" >> "$GITHUB_OUTPUT"
+    - name: Read the paired receipt from this workflow run
+      if: inputs.paired-coverage-artifact-id != ''
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        artifact-ids: ${{ inputs.paired-coverage-artifact-id }}
+        path: ${{ steps.candidate-receipt.outputs.directory }}
     - name: Verify Cargo packages without registry credentials
       shell: bash
       env:
         OWNER_PACKAGE: ${{ inputs.package }}
-      run: python3 -B "$GITHUB_ACTION_PATH/publish.py" check --package "$OWNER_PACKAGE"
+        COVERAGE_RECEIPT: ${{ steps.candidate-receipt.outputs.file }}
+      run: python3 -B "$GITHUB_ACTION_PATH/publish.py" check --package "$OWNER_PACKAGE" --coverage-receipt "$COVERAGE_RECEIPT"
     - name: Recheck the release source and upload the verified Cargo packages
       if: inputs.mode == 'publish'
       shell: bash
@@ -33,12 +54,14 @@ runs:
         GH_TOKEN: ${{ github.token }}
         CARGO_REGISTRY_TOKEN: ${{ inputs.registry-token }}
         OWNER_PACKAGE: ${{ inputs.package }}
+        COVERAGE_RECEIPT: ${{ steps.candidate-receipt.outputs.file }}
       run: |
         env -u CARGO_REGISTRY_TOKEN python3 -B "$GITHUB_ACTION_PATH/gate.py"
-        env -u GH_TOKEN python3 -B "$GITHUB_ACTION_PATH/publish.py" publish --package "$OWNER_PACKAGE"
+        env -u GH_TOKEN python3 -B "$GITHUB_ACTION_PATH/publish.py" publish --package "$OWNER_PACKAGE" --coverage-receipt "$COVERAGE_RECEIPT"
     - name: Confirm the published crate checksum on crates.io
       if: inputs.mode == 'publish'
       shell: bash
       env:
         OWNER_PACKAGE: ${{ inputs.package }}
-      run: python3 -B "$GITHUB_ACTION_PATH/publish.py" verify --package "$OWNER_PACKAGE"
+        COVERAGE_RECEIPT: ${{ steps.candidate-receipt.outputs.file }}
+      run: python3 -B "$GITHUB_ACTION_PATH/publish.py" verify --package "$OWNER_PACKAGE" --coverage-receipt "$COVERAGE_RECEIPT"

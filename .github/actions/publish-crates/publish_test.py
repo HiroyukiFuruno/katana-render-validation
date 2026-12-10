@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import hashlib
 from io import BytesIO
 import json
 import os
@@ -67,6 +68,33 @@ class PublishCratesTest(unittest.TestCase):
         with patch.object(publish_crates, "urlopen", return_value=BytesIO(json.dumps(row).encode())):
             with self.assertRaisesRegex(publish_crates.PublicationError, "published bytes differ"):
                 publish_crates.verify_registry_archive(target, "drawio-assets", "0.1.0")
+
+    def test_actual_download_must_match_the_paired_package_checksum(self) -> None:
+        package = b"checked coverage package"
+        digest = hashlib.sha256(package).hexdigest()
+        row = {"name": "katana-svg-engine", "vers": "0.4.26", "yanked": False, "cksum": digest}
+        with patch.object(publish_crates, "urlopen", side_effect=[
+            BytesIO(json.dumps(row).encode()), BytesIO(b"unexpected package bytes"),
+        ]):
+            with self.assertRaisesRegex(publish_crates.PublicationError, "downloaded bytes differ"):
+                publish_crates._verify_registry_checksum("katana-svg-engine", "0.4.26", digest, download=True)
+
+    def test_mismatched_candidate_archive_stops_before_cargo_publish(self) -> None:
+        self.write_metadata()
+        metadata_path = self.root / "metadata.json"
+        metadata = json.loads(metadata_path.read_text())
+        target = self.root / "target"
+        (target / "package").mkdir(parents=True)
+        (target / "package/drawio-assets-0.1.0.crate").write_bytes(b"unverified package")
+        metadata["target_directory"] = str(target)
+        metadata_path.write_text(json.dumps(metadata))
+        binding = publish_crates.CoverageBinding("drawio-assets", "a" * 64, ())
+        with (patch.dict(os.environ, self.env),
+              patch.object(publish_crates, "bind_candidate_coverage", return_value=binding),
+              patch.object(publish_crates, "publish") as publish):
+            exit_code = publish_crates.main(["publish", "--owners", str(self.owner)])
+        self.assertEqual(exit_code, 1)
+        publish.assert_not_called()
 
     def write_metadata(self, *, path_dependency: bool = False) -> None:
         package_dir = self.workspace / "crates" / "drawio-assets"
