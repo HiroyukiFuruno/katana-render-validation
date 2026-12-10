@@ -4,17 +4,44 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from native_coverage_dependency_source import CRATES_IO_SOURCE
 from native_nextest_coverage_commands import (
     paired_metadata_arguments, paired_nextest_arguments, shared_nextest_arguments,
 )
 from native_nextest_dependency_collect import (
-    DependencyCollectionError, _remap_flags, _verify_cargo_source, _verify_shared_workspace_metadata,
+    DependencyCollectionError, _reject_shared_target_overrides, _remap_flags,
+    _shared_compiler_configs, _verify_cargo_source, _verify_shared_workspace_metadata,
 )
 
 
 class DependencyCollectorTest(unittest.TestCase):
+    def test_shared_collector_uses_cargos_effective_configuration(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            workspace = root / "workspace"
+            workspace.mkdir()
+            cargo_home = root / "cargo-home"
+            cargo_home.mkdir()
+            config = cargo_home / "config.toml"
+            config.write_text('[source.crates-io]\nreplace-with = "fixture"\n', encoding="utf-8")
+            environment = {"CARGO_HOME": str(cargo_home)}
+            before = _shared_compiler_configs(workspace, environment)
+            self.assertEqual([binding.path for binding in before], [config])
+            config.write_text('[source.crates-io]\nreplace-with = "different-fixture"\n', encoding="utf-8")
+            self.assertNotEqual(_shared_compiler_configs(workspace, environment), before)
+            config.write_text('[build]\nrustc = "alternate-rustc"\n', encoding="utf-8")
+            with self.assertRaisesRegex(DependencyCollectionError, "configured Cargo compiler"):
+                _shared_compiler_configs(workspace, environment)
+
+    @patch("native_nextest_dependency_collect.shutil.which", return_value="/tool/bin/cargo")
+    def test_shared_collector_cannot_add_cargo_configuration_arguments(self, _which: object) -> None:
+        _reject_shared_target_overrides({}, ["cargo"])
+        _reject_shared_target_overrides({}, ["/tool/bin/cargo"])
+        with self.assertRaisesRegex(DependencyCollectionError, "default Cargo command"):
+            _reject_shared_target_overrides({}, ["cargo", "--config", "build.rustc='alternate-rustc'"])
+
     def test_remap_preserves_cargos_encoded_flag_precedence(self) -> None:
         source = Path("/tmp/physical fixture")
         mapping = "--remap-path-prefix=/tmp/physical fixture=/krr/coverage/katana-svg-engine"

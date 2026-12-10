@@ -57,6 +57,35 @@ class BuildSelectionTests(unittest.TestCase):
         self.config(self.home, '[build]\ntarget="aarch64-apple-darwin"\n')
         self.rejected()
 
+    def test_parent_compiler_selection_is_rejected_in_default_compiler_mode(self) -> None:
+        self.config(self.root.parent / ".cargo", '[build]\nrustc="/tmp/foreign-rustc"\n')
+        with self.assertRaisesRegex(RuntimeError, "configured Cargo compiler"):
+            guard.validate_build_selection(self.root, self.environment, require_default_compiler=True)
+
+    def test_cargo_home_wrapper_is_rejected_in_default_compiler_mode(self) -> None:
+        self.config(self.home, '[build]\nrustc-wrapper="/tmp/foreign-wrapper"\n')
+        with self.assertRaisesRegex(RuntimeError, "configured Cargo compiler"):
+            guard.validate_build_selection(self.root, self.environment, require_default_compiler=True)
+
+    def test_workspace_wrapper_environment_and_coverage_alias_are_rejected(self) -> None:
+        cases = (
+            (self.root / ".cargo", '[build]\nrustc-workspace-wrapper="/tmp/foreign-wrapper"\n'),
+            (self.root / ".cargo", '[env]\nRUSTC={ value = "/tmp/foreign-rustc", force = true }\n'),
+            (self.root / ".cargo", '[alias]\nllvm-cov="cargo llvm-cov"\n'),
+        )
+        for base, text in cases:
+            with self.subTest(text=text), self.assertRaisesRegex(RuntimeError, "configured"):
+                self.config(base, text)
+                guard.validate_build_selection(self.root, self.environment, require_default_compiler=True)
+
+    def test_default_compiler_mode_allows_workspace_ancestor_home_and_legacy_configs(self) -> None:
+        self.config(self.root / ".cargo", '[source.crates-io]\nreplace-with="internal"\n'
+                    '[source.internal]\nregistry="https://example.invalid/index"\n')
+        self.config(self.root.parent / ".cargo", '[net]\noffline=true\n')
+        self.config(self.home, '[term]\nverbose=true\n')
+        self.config(self.home, '[net]\noffline=true\n', "config")
+        guard.validate_build_selection(self.root, self.environment, require_default_compiler=True)
+
     def test_multi_target_and_custom_target_are_rejected(self) -> None:
         for value in ('["aarch64-apple-darwin", "x86_64-apple-darwin"]', '"targets/custom.json"'):
             self.config(self.root / ".cargo", '[build]\ntarget=' + value + '\n')

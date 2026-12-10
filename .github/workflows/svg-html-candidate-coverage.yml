@@ -145,7 +145,7 @@ jobs:
               if re.fullmatch(r"[0-9a-f-]{36}", attempt.name) and attempt.resolve() == attempt:
                   stages.extend(str(attempt.relative_to(root) / step) for step in (
                       "llvm-cov-version", "nextest-version", "rustc-version", "metadata-before",
-                      "tests", "nextest-export", "metadata-after",
+                      "rustc-target-cfg", "tests", "nextest-export", "metadata-after", "rustc-target-cfg-after",
                   ))
 
           def tail(path, limit):
@@ -239,7 +239,7 @@ jobs:
                       llvm_exit_files.append({"scope": owner, "tool": tool, "exit": int(value)})
           collector_steps = {
               "llvm-cov-version", "nextest-version", "rustc-version", "metadata-before",
-              "tests", "nextest-export", "metadata-after",
+              "rustc-target-cfg", "tests", "nextest-export", "metadata-after", "rustc-target-cfg-after",
           }
           for stage in stages:
               stage_dir = root / stage

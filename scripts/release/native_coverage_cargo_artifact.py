@@ -13,6 +13,7 @@ from typing import cast
 from native_coverage_dependency_llvm import FileBinding, _file_stamp, _verify_stable
 from native_coverage_dependency_source import CRATES_IO_SOURCE
 from native_coverage_result import JsonObject
+from native_coverage_target_cfg import CargoTargetCfg
 
 
 class CargoCoverageArtifactError(ValueError):
@@ -222,7 +223,9 @@ def _inactive_optional_edge(package: JsonObject, target: JsonObject, alias: str,
     return matched == set(kinds)
 
 
-def _production_edges(node: JsonObject, nodes: dict[str, JsonObject]) -> list[tuple[str, str, tuple[tuple[str, str], ...]]]:
+def _production_edges(
+    node: JsonObject, nodes: dict[str, JsonObject], target_cfg: CargoTargetCfg | None = None,
+) -> list[tuple[str, str, tuple[tuple[str, str], ...]]]:
     dependencies = node.get("deps")
     if not isinstance(dependencies, list):
         raise CargoCoverageArtifactError("Cargo resolve dependency edges are invalid")
@@ -240,8 +243,10 @@ def _production_edges(node: JsonObject, nodes: dict[str, JsonObject]) -> list[tu
                     or kind["kind"] not in (None, "normal", "build", "dev")
                     or (kind["target"] is not None and not isinstance(kind["target"], str))):
                 raise CargoCoverageArtifactError("Cargo resolve dependency kind or target is invalid")
-            if kind["kind"] in (None, "normal", "build"):
-                selected.append((kind["kind"] or "normal", kind["target"] or ""))
+            platform = kind["target"] or ""
+            if (kind["kind"] in (None, "normal", "build")
+                    and (target_cfg is None or target_cfg.includes(platform))):
+                selected.append((kind["kind"] or "normal", platform))
         if selected:
             edges.append((alias, target_id, tuple(sorted(selected))))
     return edges
@@ -299,6 +304,7 @@ def _compiler_unit(row: JsonObject) -> tuple[str, tuple[str, ...], tuple[str, ..
 def verify_resolved_dependency_closure(
     *, metadata: FileBinding, events: FileBinding, lockfile: Path,
     package: str, version: str, manifest: Path, lock_sha256: str | None = None,
+    target_cfg: CargoTargetCfg | None = None,
 ) -> tuple[tuple[object, ...], ...]:
     """Bind normal/build resolved edges to lock rows and real compiler artifacts."""
     _verify_stable((metadata, events))
@@ -346,7 +352,7 @@ def verify_resolved_dependency_closure(
         activated = _activated_optional_dependencies(packages[node_id], active_features) if units else None
         edges = [
             (alias, destination, kinds)
-            for alias, destination, kinds in _production_edges(nodes[node_id], nodes)
+            for alias, destination, kinds in _production_edges(nodes[node_id], nodes, target_cfg)
             if destination not in packages
             or not _inactive_optional_edge(packages[node_id], packages[destination], alias, kinds, activated)
         ]

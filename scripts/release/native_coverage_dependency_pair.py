@@ -42,6 +42,7 @@ class Collection:
     profiles: tuple[FileBinding, ...]
     explicit_target: bool = True
     rustc_facts: FileBinding | None = None
+    rustc_target_cfg: FileBinding | None = None
 
 
 def _record(binding: FileBinding) -> str:
