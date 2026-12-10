@@ -129,7 +129,10 @@ def _receipt(path: Path) -> dict[str, Any]:
         raise CoverageBindingError("coverage receipt is unavailable or invalid") from error
     root = _object(value, "coverage receipt")
     schema = root.get("schema")
-    if schema not in {"krr-svg-html-candidate-coverage-v1", "krr-svg-html-candidate-coverage-v2"}:
+    if not isinstance(schema, str) or schema not in {
+        "krr-svg-html-candidate-coverage-v1", "krr-svg-html-candidate-coverage-v2",
+        "krr-svg-html-candidate-coverage-v3",
+    }:
         raise CoverageBindingError("coverage receipt schema differs")
     if set(root) != {"schema", "validationCommit", "ownerCommits", "bridgeArchiveSha256", "pair"}:
         raise CoverageBindingError("coverage receipt shape differs")
@@ -148,7 +151,7 @@ def _receipt(path: Path) -> dict[str, Any]:
         pair_schema = "krr-native-dependency-coverage-pair-v1"
     else:
         required = common | {"runId", "suiteCounts", "sharedLockSha256", "dependencyGraphSha256"}
-        pair_schema = "krr-native-shared-dependency-coverage-v2"
+        pair_schema = f"krr-native-shared-dependency-coverage-{schema.rsplit('-', 1)[-1]}"
     if set(pair) != required or pair.get("schema") != pair_schema:
         raise CoverageBindingError("coverage pair schema differs")
     if pair.get("package") != SVG_PACKAGE:
@@ -167,7 +170,10 @@ def _receipt(path: Path) -> dict[str, Any]:
     else:
         _uuid(pair.get("runId"), "coverage run ID")
         suite_counts = _object(pair.get("suiteCounts"), "coverage suite counts")
-        if set(suite_counts) != {SVG_PACKAGE, "katana-render-html"} or any(
+        expected_suites = {SVG_PACKAGE, "katana-render-html"}
+        if schema == "krr-svg-html-candidate-coverage-v3":
+            expected_suites.add(BRIDGE_PACKAGE)
+        if set(suite_counts) != expected_suites or any(
             type(value) is not int or value <= 0 for value in suite_counts.values()
         ):
             raise CoverageBindingError("coverage suite counts are invalid")

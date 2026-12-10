@@ -133,6 +133,35 @@ class CoverageBindingTest(unittest.TestCase):
             bind_candidate_coverage("HiroyukiFuruno/katana-svg-engine", SVG_SHA, self.root,
                                     [{"name": "katana-svg-engine", "version": VERSION}], self.receipt)
 
+    def test_v3_requires_positive_test_counts_from_each_coverage_owner(self) -> None:
+        lock_sha = hashlib.sha256(self._lock().read_bytes()).hexdigest()
+        payload = self._v2_receipt_payload(lock_sha)
+        payload["schema"] = "krr-svg-html-candidate-coverage-v3"
+        pair = dict(payload["pair"])
+        payload["pair"] = pair
+        pair["schema"] = "krr-native-shared-dependency-coverage-v3"
+        suites = dict(pair["suiteCounts"])
+        bridge = [{"name": "katana-diagram-bridge", "version": "0.1.0"}]
+        for tag, counts in (
+            ("missing", suites),
+            ("empty", dict(suites, **{"katana-diagram-bridge": 0})),
+            ("bool", dict(suites, **{"katana-diagram-bridge": True})),
+            ("unexpected", dict(suites, **{"katana-diagram-bridge": 10, "another-owner": 1})),
+        ):
+            with self.subTest(tag=tag):
+                pair["suiteCounts"] = counts
+                self.receipt.write_text(json.dumps(payload), encoding="utf8")
+                with self.assertRaisesRegex(CoverageBindingError, "coverage suite counts are invalid"):
+                    bind_candidate_coverage("HiroyukiFuruno/katana-diagram-bridge", BRIDGE_SHA,
+                                            self.root, bridge, self.receipt)
+        pair["suiteCounts"] = dict(suites, **{"katana-diagram-bridge": 10})
+        self.receipt.write_text(json.dumps(payload), encoding="utf8")
+        binding = bind_candidate_coverage("HiroyukiFuruno/katana-diagram-bridge", BRIDGE_SHA,
+                                          self.root, bridge, self.receipt)
+        self.assertIsNotNone(binding)
+        self.assertEqual(binding.own_sha256, BRIDGE_ARCHIVE)
+        self.assertEqual(binding.prerequisites, (("katana-svg-engine", VERSION, SVG_ARCHIVE),))
+
     def test_rejects_invalid_v2_suite_counts_and_shared_fields(self) -> None:
         lock = self._lock()
         lock_sha = hashlib.sha256(lock.read_bytes()).hexdigest()
