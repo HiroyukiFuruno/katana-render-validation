@@ -169,13 +169,16 @@ jobs:
               sites = set()
               for source_name in source_names:
                   source = source_root / source_name
-                  if not source.is_file():
+                  try:
+                      if not source.is_file() or source.resolve() != source:
+                          continue
+                      with source.open("rb") as stream:
+                          content = stream.read(262145)
+                      if len(content) > 262144:
+                          continue
+                      tree = ast.parse(content)
+                  except (OSError, SyntaxError, ValueError, RecursionError):
                       continue
-                  with source.open("rb") as stream:
-                      content = stream.read(262145)
-                  if len(content) > 262144:
-                      continue
-                  tree = ast.parse(content)
                   if "Traceback (most recent call last):" in stderr:
                       sites.update((source_name, int(line), "traceback") for name, line in frames
                                    if name == source_name and 1 <= int(line) <= content.count(b"\n") + 1)
