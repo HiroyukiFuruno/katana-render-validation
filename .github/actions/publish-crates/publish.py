@@ -56,6 +56,19 @@ def load_owner(owners_path: Path, repository: str) -> tuple[list[str], list[str]
     return packages, checks, manifests
 
 
+def load_coverage_mode(owners_path: Path, repository: str) -> str:
+    """Return the explicitly registered coverage admission mode for an owner."""
+    try:
+        owners = _object(json.loads(owners_path.read_text(encoding="utf-8")), "invalid release owners")
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise PublicationError(f"cannot read release owners: {error}") from error
+    entry = _object(owners.get(repository), f"repository is not registered: {repository}")
+    mode = entry.get("coverageMode", "paired")
+    if mode not in ("paired", "owner-workspace"):
+        raise PublicationError("owner coverage mode is not admitted")
+    return mode
+
+
 def _run_cargo(workspace: Path, args: list[str], *, capture: bool = False) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["cargo", *args],
@@ -76,40 +89,62 @@ def cargo_metadata(workspace: Path) -> dict[str, Any]:
         raise PublicationError("cargo metadata was not JSON") from error
 
 
-def _reject_external_dependencies(package: dict[str, Any]) -> None:
+def _workspace_dependency(
+    path: Path, name: Any, requirement: Any, predecessors: dict[Path, tuple[str, str]],
+) -> bool:
+    expected = predecessors.get(path.resolve())
+    return expected is not None and (name, requirement) == (expected[0], f"={expected[1]}")
+
+
+def _reject_external_dependencies(
+    package: dict[str, Any], predecessors: dict[Path, tuple[str, str]],
+) -> None:
     dependencies = package.get("dependencies", [])
     if not isinstance(dependencies, list):
         raise PublicationError(f"invalid dependencies for {package.get('name')}")
     for dependency in dependencies:
         item = _object(dependency, "invalid cargo dependency")
         source = item.get("source")
-        if isinstance(source, str) and (source.startswith("git+") or source.startswith("path+")):
-            raise PublicationError(f"external git/path dependency is not publishable: {package.get('name')}")
-        if item.get("path") is not None or item.get("git") is not None:
-            raise PublicationError(f"external git/path dependency is not publishable: {package.get('name')}")
+        error = f"external git/path dependency is not publishable: {package.get('name')}"
+        if isinstance(source, str) and source.startswith(("git+", "path+")):
+            raise PublicationError(error)
+        if item.get("git") is not None:
+            raise PublicationError(error)
+        path = item.get("path")
+        if path is not None and (
+            not isinstance(path, str) or not _workspace_dependency(
+                Path(path), item.get("name"), item.get("req"), predecessors,
+            )
+        ):
+            raise PublicationError(error)
 
 
-def _reject_manifest_dependencies(manifest: Path, package: str) -> None:
+def _reject_manifest_dependencies(
+    manifest: Path, package: str, predecessors: dict[Path, tuple[str, str]],
+) -> None:
     try:
         document = tomllib.loads(manifest.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as error:
         raise PublicationError(f"cannot read manifest for {package}") from error
-    for section_name in ("dependencies", "dev-dependencies", "build-dependencies"):
-        section = document.get(section_name, {})
-        if not isinstance(section, dict):
-            raise PublicationError(f"invalid {section_name} in manifest for {package}")
-        for dependency, specification in section.items():
-            if isinstance(specification, dict) and (specification.get("path") is not None or specification.get("git") is not None):
-                raise PublicationError(f"external git/path dependency is not publishable: {package}:{dependency}")
-    for target in document.get("target", {}).values() if isinstance(document.get("target", {}), dict) else []:
-        if not isinstance(target, dict):
-            continue
+    targets = _object(document.get("target", {}), "invalid manifest target dependencies")
+    for table in [document, *targets.values()]:
+        dependency_table = _object(table, "invalid manifest dependency table")
         for section_name in ("dependencies", "dev-dependencies", "build-dependencies"):
-            section = target.get(section_name, {})
-            if isinstance(section, dict):
-                for dependency, specification in section.items():
-                    if isinstance(specification, dict) and (specification.get("path") is not None or specification.get("git") is not None):
-                        raise PublicationError(f"external git/path dependency is not publishable: {package}:{dependency}")
+            section = _object(dependency_table.get(section_name, {}), f"invalid {section_name} for {package}")
+            for dependency, specification in section.items():
+                if not isinstance(specification, dict):
+                    continue
+                error = f"external git/path dependency is not publishable: {package}:{dependency}"
+                if specification.get("git") is not None:
+                    raise PublicationError(error)
+                path = specification.get("path")
+                if path is not None and (
+                    not isinstance(path, str) or not _workspace_dependency(
+                        manifest.parent / path, specification.get("package", dependency),
+                        specification.get("version"), predecessors,
+                    )
+                ):
+                    raise PublicationError(error)
 
 
 def resolve_packages(
@@ -117,7 +152,8 @@ def resolve_packages(
     metadata: dict[str, Any],
     names: list[str],
     manifests: list[str],
-    version: str,
+    *,
+    owner_workspace: bool,
 ) -> list[dict[str, Any]]:
     root = metadata.get("workspace_root")
     packages = metadata.get("packages")
@@ -135,6 +171,7 @@ def resolve_packages(
                 raise PublicationError(f"duplicate package identity: {name}")
             by_name[name] = package
     resolved: list[dict[str, Any]] = []
+    predecessors: dict[Path, tuple[str, str]] = {}
     for name, relative_manifest in zip(names, manifests, strict=True):
         package = by_name.get(name)
         if package is None:
@@ -148,16 +185,18 @@ def resolve_packages(
             raise PublicationError(f"release manifest escapes workspace: {name}")
         if not isinstance(package_version, str) or not VERSION.fullmatch(package_version):
             raise PublicationError(f"invalid release version for {name}")
-        if package_version != version:
+        if not owner_workspace and resolved and package_version != resolved[0]["version"]:
             raise PublicationError(f"release package version differs for {name}")
         if not isinstance(manifest, str) or Path(manifest).resolve() != expected.resolve() or not expected.is_file():
             raise PublicationError(f"invalid release manifest path for {name}")
-        _reject_external_dependencies(package)
-        _reject_manifest_dependencies(expected, name)
+        _reject_external_dependencies(package, predecessors)
+        _reject_manifest_dependencies(expected, name, predecessors)
         allowed_registries = package.get("publish")
         if allowed_registries is not None and (not isinstance(allowed_registries, list) or "crates-io" not in allowed_registries):
             raise PublicationError(f"package is not publishable to crates.io: {name}")
         resolved.append(package)
+        if owner_workspace:
+            predecessors[expected.parent] = (name, package_version)
     return resolved
 
 
@@ -243,18 +282,21 @@ def _verify_candidate_package(
         raise PublicationError(f"local package differs from paired coverage: {binding.own_package}")
 
 
-def package_check(workspace: Path, package: str) -> None:
-    result = _run_cargo(workspace, ["package", "--locked", "-p", package])
+def package_check(workspace: Path, names: list[str]) -> None:
+    arguments = ["package", "--locked", "--registry", "crates-io"]
+    for name in names:
+        arguments.extend(["-p", name])
+    result = _run_cargo(workspace, arguments)
     if result.returncode:
-        raise PublicationError(f"cargo package failed for {package}")
+        raise PublicationError(f"cargo package failed for {', '.join(names)}")
 
 
 def check(workspace: Path, packages: list[dict[str, Any]]) -> list[str]:
+    package_check(workspace, [str(package["name"]) for package in packages])
     published: list[str] = []
     for package in packages:
         name = str(package["name"])
         version = str(package["version"])
-        package_check(workspace, name)
         if _published(name, version):
             published.append(name)
     return published
@@ -309,21 +351,23 @@ def main(argv: list[str] | None = None) -> int:
         if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository) or not SHA.fullmatch(source_sha):
             raise PublicationError("invalid GitHub repository or source SHA")
         names, _checks, manifests = load_owner(args.owners, repository)
-        if args.package:
-            if args.package not in names:
-                raise PublicationError(f"package is not registered for repository: {args.package}")
+        coverage_mode = load_coverage_mode(args.owners, repository)
+        owner_workspace = coverage_mode == "owner-workspace"
+        if args.package and args.package not in names:
+            raise PublicationError(f"package is not registered for repository: {args.package}")
+        if args.package and not owner_workspace:
             selected = names.index(args.package)
             names = [names[selected]]
             manifests = [manifests[selected]]
         metadata = cargo_metadata(workspace)
-        package_names = metadata.get("packages", [])
-        by_name = {item.get("name"): item for item in package_names if isinstance(item, dict)}
-        target_versions = {by_name[name].get("version") for name in names if name in by_name}
-        if len(target_versions) != 1 or not all(isinstance(version, str) for version in target_versions):
-            raise PublicationError("release packages do not have one release version")
-        packages = resolve_packages(workspace, metadata, names, manifests, next(iter(target_versions)))
+        packages = resolve_packages(workspace, metadata, names, manifests, owner_workspace=owner_workspace)
+        if args.package and owner_workspace:
+            packages = [package for package in packages if package["name"] == args.package]
         receipt = Path(args.coverage_receipt) if args.coverage_receipt else None
-        binding = bind_candidate_coverage(repository, source_sha, workspace, packages, receipt)
+        if owner_workspace and receipt is not None:
+            raise PublicationError("owner-workspace publication does not accept paired coverage")
+        binding = (None if owner_workspace else
+                   bind_candidate_coverage(repository, source_sha, workspace, packages, receipt))
         if binding is not None:
             for name, version, checksum in binding.prerequisites:
                 _verify_registry_checksum(name, version, checksum, download=True)
@@ -332,7 +376,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "verify":
             target = Path(metadata["target_directory"])
             checksums = {entry["name"]: verify_registry_archive(target, entry["name"], entry["version"],
-                                                                download=binding is not None)
+                                                                download=binding is not None or owner_workspace)
                          for entry in packages}
             print(json.dumps({"publishedChecksums": checksums}, separators=(",", ":")))
             return 0

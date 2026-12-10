@@ -199,7 +199,7 @@ class CoverageBindingTest(unittest.TestCase):
     def test_svg_publication_requires_platform_ci_and_full_paired_coverage(self) -> None:
         repository = "HiroyukiFuruno/katana-svg-engine"
         _, _, workflows, _ = _load_owners(Path(__file__).with_name("release-owners.json"), repository)
-        self.assertEqual(workflows, ["svg-engine.yml"])
+        self.assertEqual(workflows, ["svg-engine.yml", "svg-coverage.yml"])
         lock_sha = hashlib.sha256(self._lock().read_bytes()).hexdigest()
         payload = self._receipt_payload(lock_sha)
         pair = dict(payload["pair"])

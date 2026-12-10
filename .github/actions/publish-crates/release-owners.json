@@ -15,14 +15,10 @@
     "checks": ["runtime-support.yml", "support-coverage.yml"]
   },
   "HiroyukiFuruno/katana-svg-engine": {
-    "packages": ["katana-svg-engine"],
-    "manifests": ["Cargo.toml"],
-    "checks": ["svg-engine.yml"]
-  },
-  "HiroyukiFuruno/katana-diagram-bridge": {
-    "packages": ["katana-diagram-bridge"],
-    "manifests": ["Cargo.toml"],
-    "checks": ["diagram-bridge.yml", "dom-fragments.yml", "native-coverage.yml"]
+    "packages": ["katana-svg-engine", "katana-diagram-bridge"],
+    "manifests": ["Cargo.toml", "crates/katana-diagram-bridge/Cargo.toml"],
+    "checks": ["svg-engine.yml", "svg-coverage.yml"],
+    "coverageMode": "owner-workspace"
   },
   "HiroyukiFuruno/katana-render-plantuml": {
     "packages": ["katana-render-plantuml"],
@@ -43,6 +39,7 @@
     "packages": ["katana-render-html"],
     "manifests": ["Cargo.toml"],
     "checks": ["html-native.yml", "html-coverage.yml"],
+    "coverageMode": "owner-workspace",
     "mergedPrChecks": {"html-native.yml": ["Native paired HTML time and RSS nonregression", "preflight"]}
   },
   "HiroyukiFuruno/katana-render-drawio": {
