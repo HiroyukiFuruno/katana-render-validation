@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import importlib.util
 import hashlib
+from contextlib import redirect_stderr, redirect_stdout
 from io import BytesIO
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -79,6 +81,37 @@ class PublishCratesTest(unittest.TestCase):
             with self.assertRaisesRegex(publish_crates.PublicationError, "downloaded bytes differ"):
                 publish_crates._verify_registry_checksum("katana-svg-engine", "0.4.26", digest, download=True)
 
+    def test_missing_sparse_index_version_is_not_published_even_if_cargo_info_succeeds(self) -> None:
+        with (patch.object(publish_crates, "_run_cargo") as cargo,
+              patch.object(publish_crates, "urlopen", return_value=BytesIO(
+                  json.dumps({"name": "drawio-assets", "vers": "0.1.1", "yanked": False,
+                              "cksum": "0" * 64}).encode()))):
+            cargo.return_value.returncode = 0
+            self.assertFalse(publish_crates._published("drawio-assets", "0.1.0"))
+            cargo.assert_not_called()
+
+    def test_sparse_index_404_is_not_published_but_transient_failure_is_fatal(self) -> None:
+        from urllib.error import HTTPError
+
+        missing = HTTPError("https://index.crates.io/dr/aw/drawio-assets", 404, "missing", {}, BytesIO())
+        with patch.object(publish_crates, "urlopen", side_effect=missing):
+            self.assertFalse(publish_crates._published("drawio-assets", "0.1.0"))
+        transient = HTTPError("https://index.crates.io/dr/aw/drawio-assets", 503, "busy", {}, BytesIO())
+        with patch.object(publish_crates, "urlopen", side_effect=transient):
+            with self.assertRaisesRegex(publish_crates.PublicationError, "could not be verified"):
+                publish_crates._published("drawio-assets", "0.1.0")
+
+    def test_yanked_sparse_index_version_cannot_be_republished(self) -> None:
+        row = {"name": "drawio-assets", "vers": "0.1.0", "yanked": True, "cksum": "0" * 64}
+        with patch.object(publish_crates, "urlopen", return_value=BytesIO(json.dumps(row).encode())):
+            with self.assertRaisesRegex(publish_crates.PublicationError, "yanked"):
+                publish_crates._published("drawio-assets", "0.1.0")
+
+    def test_malformed_sparse_index_is_fail_safe(self) -> None:
+        with patch.object(publish_crates, "urlopen", return_value=BytesIO(b"not-json\n")):
+            with self.assertRaisesRegex(publish_crates.PublicationError, "could not be verified"):
+                publish_crates._published("drawio-assets", "0.1.0")
+
     def test_mismatched_candidate_archive_stops_before_cargo_publish(self) -> None:
         self.write_metadata()
         metadata_path = self.root / "metadata.json"
@@ -127,14 +160,32 @@ class PublishCratesTest(unittest.TestCase):
         arguments = ["python3", str(MODULE_PATH), command, "--owners", str(self.owner)]
         if package is not None:
             arguments.extend(["--package", package])
-        return subprocess.run(
-            arguments,
-            env=environment,
-            cwd=self.workspace,
-            text=True,
-            capture_output=True,
-            check=False,
-        )
+        with patch.dict(os.environ, environment, clear=True):
+            output = StringIO()
+            errors = StringIO()
+
+            def registry_response(_request: object, **_kwargs: object) -> BytesIO:
+                _published_path = self.published
+                package_name = str(_request.full_url).rsplit("/", 1)[-1]
+                published = _published_path.read_text(encoding="utf-8").splitlines() if _published_path.exists() else []
+                if package_name not in published:
+                    return BytesIO(json.dumps({
+                        "name": package_name,
+                        "vers": "0.1.1",
+                        "yanked": False,
+                        "cksum": "0" * 64,
+                    }).encode() + b"\n")
+                return BytesIO(json.dumps({
+                    "name": package_name,
+                    "vers": "0.1.0",
+                    "yanked": False,
+                    "cksum": "0" * 64,
+                }).encode() + b"\n")
+
+            with (patch.object(publish_crates, "urlopen", side_effect=registry_response),
+                  redirect_stdout(output), redirect_stderr(errors)):
+                code = publish_crates.main(arguments[2:])
+        return subprocess.CompletedProcess(arguments, code, output.getvalue(), errors.getvalue())
 
     def test_check_packages_without_registry_token(self) -> None:
         self.write_metadata()

@@ -12,6 +12,7 @@ import subprocess
 import time
 import tomllib
 from typing import Any
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from coverage_binding import CoverageBinding, CoverageBindingError, bind_candidate_coverage
@@ -40,7 +41,7 @@ def _strings(value: Any, message: str) -> list[str]:
 def load_owner(owners_path: Path, repository: str) -> tuple[list[str], list[str], list[str]]:
     try:
         owners = _object(json.loads(owners_path.read_text(encoding="utf-8")), "invalid release owners")
-    except (OSError, json.JSONDecodeError) as error:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise PublicationError(f"cannot read release owners: {error}") from error
     entry = _object(owners.get(repository), f"repository is not registered: {repository}")
     packages = _strings(entry.get("packages"), "owner packages must be an ordered list")
@@ -160,9 +161,44 @@ def resolve_packages(
     return resolved
 
 
-def _published(workspace: Path, package: str, version: str) -> bool:
-    result = _run_cargo(workspace, ["info", f"{package}@{version}", "--registry", "crates-io"], capture=True)
-    return result.returncode == 0
+def _registry_version(package: str, version: str) -> dict[str, Any] | None:
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{3,63}", package) or not VERSION.fullmatch(version):
+        raise PublicationError("invalid crate identity for registry verification")
+    request = Request(f"https://index.crates.io/{package[:2]}/{package[2:4]}/{package}", headers={
+        "User-Agent": "KatanA owner publication verification",
+        "Cache-Control": "no-cache",
+    })
+    try:
+        with urlopen(request, timeout=15) as response:
+            rows = [json.loads(line) for line in response if line.strip()]
+    except HTTPError as error:
+        if error.code == 404:
+            return None
+        raise PublicationError(f"public sparse index could not be verified for {package}") from error
+    except (OSError, json.JSONDecodeError) as error:
+        raise PublicationError(f"public sparse index could not be verified for {package}") from error
+    if not rows or not all(isinstance(row, dict) for row in rows):
+        raise PublicationError(f"public sparse index is malformed for {package}")
+    for row in rows:
+        if (row.get("name") != package
+                or not isinstance(row.get("vers"), str) or not row["vers"]
+                or not isinstance(row.get("yanked"), bool)
+                or not isinstance(row.get("cksum"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", row["cksum"])):
+            raise PublicationError(f"public sparse index is malformed for {package}")
+    matches = [row for row in rows if row["vers"] == version]
+    if len(matches) > 1:
+        raise PublicationError(f"public sparse index is ambiguous for {package} {version}")
+    return matches[0] if matches else None
+
+
+def _published(package: str, version: str) -> bool:
+    entry = _registry_version(package, version)
+    if entry is None:
+        return False
+    if entry["yanked"]:
+        raise PublicationError(f"published crate version is yanked: {package} {version}")
+    return True
 
 
 def _package_archive_checksum(target: Path, name: str, version: str) -> str:
@@ -174,20 +210,8 @@ def _package_archive_checksum(target: Path, name: str, version: str) -> str:
 
 
 def _verify_registry_checksum(name: str, version: str, digest: str, *, download: bool = False) -> None:
-    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{3,63}", name) or not VERSION.fullmatch(version):
-        raise PublicationError("invalid crate identity for registry verification")
-    request = Request(f"https://index.crates.io/{name[:2]}/{name[2:4]}/{name}", headers={
-        "User-Agent": "KatanA owner publication verification",
-        "Cache-Control": "no-cache",
-    })
-    try:
-        with urlopen(request, timeout=15) as response:
-            versions = [json.loads(line) for line in response if line.strip()]
-    except (OSError, json.JSONDecodeError) as error:
-        raise PublicationError(f"public sparse index could not be verified for {name}") from error
-    matches = [item for item in versions if isinstance(item, dict) and item.get("vers") == version]
-    if (len(matches) != 1 or matches[0].get("yanked") is not False
-            or matches[0].get("name") != name or matches[0].get("cksum") != digest):
+    entry = _registry_version(name, version)
+    if entry is None or entry["yanked"] or entry["cksum"] != digest:
         raise PublicationError(f"published bytes differ from the verified package: {name} {version}")
     if download:
         url = f"https://static.crates.io/crates/{name}/{name}-{version}.crate"
@@ -231,7 +255,7 @@ def check(workspace: Path, packages: list[dict[str, Any]]) -> list[str]:
         name = str(package["name"])
         version = str(package["version"])
         package_check(workspace, name)
-        if _published(workspace, name, version):
+        if _published(name, version):
             published.append(name)
     return published
 
@@ -249,7 +273,7 @@ def publish(workspace: Path, packages: list[dict[str, Any]]) -> tuple[list[str],
     for package in packages:
         name = str(package["name"])
         version = str(package["version"])
-        if _published(workspace, name, version):
+        if _published(name, version):
             already_published.append(name)
             continue
         for attempt in range(1, attempts + 1):
@@ -262,7 +286,7 @@ def publish(workspace: Path, packages: list[dict[str, Any]]) -> tuple[list[str],
         newly_published.append(name)
         time.sleep(visibility_delay)
         for index in range(30):
-            if _published(workspace, name, version):
+            if _published(name, version):
                 break
             if index < 29:
                 time.sleep(10)
