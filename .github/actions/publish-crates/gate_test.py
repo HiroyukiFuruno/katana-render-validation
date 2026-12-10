@@ -29,7 +29,8 @@ class GateTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temp.cleanup()
 
-    def api(self, *, conclusion: str = "success", job_conclusion: str | None = None, changed: bool = False, html: bool = False):
+    def api(self, *, conclusion: str = "success", job_conclusion: str | None = None, changed: bool = False,
+            job_attempt: int | None = 2):
         if job_conclusion is None:
             job_conclusion = conclusion
         run = {"id": 17, "run_attempt": 2, "workflow_id": 9, "path": ".github/workflows/publish.yml",
@@ -48,8 +49,10 @@ class GateTests(unittest.TestCase):
             if "/runs?" in path:
                 return {"workflow_runs": [run]}
             if "jobs" in path:
-                return {"jobs": [{"run_id": 17, "run_attempt": 2, "head_sha": self.sha,
-                                  "status": "completed", "conclusion": job_conclusion}]}
+                job = {"run_id": 17, "head_sha": self.sha, "status": "completed", "conclusion": job_conclusion}
+                if job_attempt is not None:
+                    job["run_attempt"] = job_attempt
+                return {"jobs": [job]}
             raise AssertionError(path)
         return fetch
 
@@ -77,6 +80,19 @@ class GateTests(unittest.TestCase):
         git.side_effect = [str(self.root), self.sha, ""]
         with self.assertRaisesRegex(gate.GateError, "non-successful job"):
             gate.verify(self.api(job_conclusion="failure"), self.environment, self.root / "release-owners.json")
+
+    def test_accepts_owner_job_payload_without_optional_attempt_field(self) -> None:
+        result = gate._workflow_run(self.api(job_attempt=None), "HiroyukiFuruno/example", self.sha, "publish.yml")
+        self.assertEqual(result["attempt"], 2)
+
+    def test_rejects_owner_job_payload_with_foreign_attempt(self) -> None:
+        with self.assertRaisesRegex(gate.GateError, "incomplete or foreign job"):
+            gate._workflow_run(self.api(job_attempt=1), "HiroyukiFuruno/example", self.sha, "publish.yml")
+
+    def test_rejects_non_integer_attempt_values_even_when_equal_to_the_expected_attempt(self) -> None:
+        for value in (True, 1.0, "1", None):
+            with self.subTest(value=value):
+                self.assertFalse(gate._job_attempt_matches({"run_attempt": value}, 1))
 
     @patch.object(gate, "_git")
     def test_rejects_branch_change_after_verification(self, git: object) -> None:
@@ -151,6 +167,35 @@ class GateTests(unittest.TestCase):
 
         result = gate.verify(fetch, self.environment, path)
         self.assertEqual(result["mergedPr"]["number"], 8)
+
+    def test_merged_pr_job_attempt_field_is_optional_but_bound_when_present(self) -> None:
+        merged = {"number": 8, "headSha": "c" * 40, "branch": "release/html"}
+        run = {"id": 21, "run_attempt": 2, "workflow_id": 12, "path": ".github/workflows/html-native.yml",
+               "head_sha": "e" * 40, "head_branch": "release/html", "event": "pull_request",
+               "status": "completed", "conclusion": "success", "repository": {"full_name": "HiroyukiFuruno/example"},
+               "pull_requests": [{"number": 8, "head": {"sha": merged["headSha"]}}]}
+
+        def fetch(path: str) -> object:
+            if path.endswith("actions/workflows/html-native.yml"):
+                return {"id": 12, "path": ".github/workflows/html-native.yml", "state": "active"}
+            if "runs?event=pull_request" in path:
+                return {"workflow_runs": [run]}
+            if "jobs" in path:
+                return {"jobs": [{"name": "preflight", "run_id": 21, "head_sha": run["head_sha"],
+                                  "status": "completed", "conclusion": "success"}]}
+            raise AssertionError(path)
+
+        result = gate._merged_pr_workflow(fetch, "HiroyukiFuruno/example", "html-native.yml", merged, ["preflight"])
+        self.assertEqual(result["attempt"], 2)
+
+        def foreign_fetch(path: str) -> object:
+            if "jobs" in path:
+                return {"jobs": [{"name": "preflight", "run_id": 21, "run_attempt": 1,
+                                  "head_sha": run["head_sha"], "status": "completed", "conclusion": "success"}]}
+            return fetch(path)
+
+        with self.assertRaisesRegex(gate.GateError, "required PR job is not successful"):
+            gate._merged_pr_workflow(foreign_fetch, "HiroyukiFuruno/example", "html-native.yml", merged, ["preflight"])
 
 
 if __name__ == "__main__":

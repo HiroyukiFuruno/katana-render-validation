@@ -55,6 +55,14 @@ def _require(condition: bool, message: str) -> None:
         raise GateError(message)
 
 
+def _job_attempt_matches(job: JsonObject, attempt: int) -> bool:
+    """Accept older job payloads, but bind an advertised attempt strictly."""
+    if "run_attempt" not in job:
+        return True
+    declared = job["run_attempt"]
+    return type(declared) is int and declared == attempt
+
+
 def _git(workspace: Path, *arguments: str) -> str:
     try:
         result = subprocess.run(
@@ -143,7 +151,7 @@ def _workflow_run(fetch: Fetch, repository: str, sha: str, workflow: str, allowe
     allowed = set(allowed_skips or [])
     for raw_job in jobs:
         job = _object(raw_job, "workflow job")
-        _require(job.get("run_id") == run_id and job.get("run_attempt") == attempt
+        _require(job.get("run_id") == run_id and _job_attempt_matches(job, attempt)
                  and job.get("head_sha") == sha and job.get("status") == "completed",
                  "workflow has an incomplete or foreign job")
         if job.get("conclusion") == "skipped":
@@ -232,7 +240,7 @@ def _merged_pr_workflow(fetch: Fetch, repository: str, workflow: str, merged: Js
         matches = [job for job in jobs if isinstance(job, dict) and job.get("name") == name]
         _require(len(matches) == 1, f"required PR job is absent or duplicated: {name}")
         job = matches[0]
-        _require(job.get("run_id") == run_id and job.get("run_attempt") == attempt
+        _require(job.get("run_id") == run_id and _job_attempt_matches(job, attempt)
                  and job.get("head_sha") == run.get("head_sha") and job.get("status") == "completed"
                  and job.get("conclusion") == "success", f"required PR job is not successful: {name}")
     return {"workflow": workflow, "runId": run_id, "attempt": attempt, "headSha": run.get("head_sha"), "jobCount": len(jobs)}
