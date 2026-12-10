@@ -179,6 +179,49 @@ def _resolve_nodes(document: JsonObject) -> dict[str, JsonObject]:
     return cast(dict[str, JsonObject], result)
 
 
+def _activated_optional_dependencies(package: JsonObject, active_features: set[str]) -> set[str] | None:
+    features = package.get("features")
+    if not isinstance(features, dict):
+        return None
+    activated: set[str] = set()
+    for feature in active_features:
+        entries = features.get(feature)
+        if not isinstance(entries, list) or any(not isinstance(entry, str) for entry in entries):
+            return None
+        for entry in entries:
+            dependency, separator, _ = entry.partition("/")
+            if entry.startswith("dep:"):
+                activated.add(entry[4:])
+            elif separator and not dependency.endswith("?"):
+                activated.add(dependency)
+    return activated
+
+
+def _inactive_optional_edge(package: JsonObject, target: JsonObject, alias: str,
+                            kinds: tuple[tuple[str, str], ...], activated: set[str] | None) -> bool:
+    declarations = package.get("dependencies")
+    if activated is None or not isinstance(declarations, list):
+        return False
+    matched: set[tuple[str, str]] = set()
+    for dependency in declarations:
+        if not isinstance(dependency, dict):
+            return False
+        name = dependency.get("name")
+        key = dependency.get("rename") or name
+        if name != target.get("name") or not isinstance(key, str) or key.replace("-", "_") != alias:
+            continue
+        kind = dependency.get("kind") or "normal"
+        platform = dependency.get("target") or ""
+        if not isinstance(kind, str) or not isinstance(platform, str):
+            return False
+        if (kind, platform) not in kinds:
+            continue
+        if dependency.get("optional") is not True or key in activated:
+            return False
+        matched.add((kind, platform))
+    return matched == set(kinds)
+
+
 def _production_edges(node: JsonObject, nodes: dict[str, JsonObject]) -> list[tuple[str, str, tuple[tuple[str, str], ...]]]:
     dependencies = node.get("deps")
     if not isinstance(dependencies, list):
@@ -237,6 +280,22 @@ def _package_identity(row: JsonObject, is_root: bool) -> tuple[str, str, str]:
     return name, version, source
 
 
+def _compiler_unit(row: JsonObject) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
+    target = row.get("target")
+    if not isinstance(target, dict) or not isinstance(target.get("name"), str):
+        raise CargoCoverageArtifactError("compiler artifact target identity is invalid")
+    kinds = target.get("kind")
+    if (not isinstance(kinds, list) or not kinds
+            or any(not isinstance(kind, str) or not kind for kind in kinds)
+            or len(kinds) != len(set(kinds))):
+        raise CargoCoverageArtifactError("compiler artifact target kind is invalid")
+    features = row.get("features")
+    if (not isinstance(features, list) or any(not isinstance(name, str) or not name for name in features)
+            or len(features) != len(set(features))):
+        raise CargoCoverageArtifactError("compiler artifact effective features are invalid")
+    return target["name"], tuple(sorted(kinds)), tuple(sorted(features))
+
+
 def verify_resolved_dependency_closure(
     *, metadata: FileBinding, events: FileBinding, lockfile: Path,
     package: str, version: str, manifest: Path, lock_sha256: str | None = None,
@@ -250,8 +309,21 @@ def verify_resolved_dependency_closure(
     if len(selected) != 1:
         raise CargoCoverageArtifactError("resolved owner package is not unique")
     root_id = cast(str, selected[0]["id"])
+    artifacts: dict[str, list[JsonObject]] = {}
+    with events.path.open(encoding="utf-8") as stream:
+        for line in stream:
+            if not line.strip():
+                continue
+            row = _load_object(line, "Cargo build event")
+            if row.get("reason") != "compiler-artifact":
+                continue
+            artifact_id = row.get("package_id")
+            if not isinstance(artifact_id, str):
+                raise CargoCoverageArtifactError("compiler artifact package identity is invalid")
+            artifacts.setdefault(artifact_id, []).append(row)
     reachable: set[str] = set()
     edge_map: dict[str, list[tuple[str, str, tuple[tuple[str, str], ...]]]] = {}
+    compiler_features: dict[str, set[tuple[str, tuple[str, ...], tuple[str, ...]]]] = {}
     pending = [root_id]
     while pending:
         node_id = pending.pop()
@@ -260,7 +332,24 @@ def verify_resolved_dependency_closure(
         if node_id not in nodes or node_id not in packages:
             raise CargoCoverageArtifactError("Cargo resolve references an unknown package")
         reachable.add(node_id)
-        edges = _production_edges(nodes[node_id], nodes)
+        rows = artifacts.get(node_id, [])
+        if node_id == root_id:
+            # 本体のテストtargetの機能を通常ライブラリの依存選択へ混ぜない。
+            rows = [row for row in rows if isinstance(row.get("target"), dict)
+                    and cast(JsonObject, row["target"]).get("kind") in (["lib"], ["rlib"])
+                    and isinstance(row.get("profile"), dict) and cast(JsonObject, row["profile"]).get("test") is False]
+        units = {_compiler_unit(row) for row in rows}
+        if node_id != root_id and units:
+            compiler_features[node_id] = units
+        # Cargoの解決一覧には、実効featureが要求しない任意依存も残ることがある。
+        active_features = {feature for _, _, features in units for feature in features}
+        activated = _activated_optional_dependencies(packages[node_id], active_features) if units else None
+        edges = [
+            (alias, destination, kinds)
+            for alias, destination, kinds in _production_edges(nodes[node_id], nodes)
+            if destination not in packages
+            or not _inactive_optional_edge(packages[node_id], packages[destination], alias, kinds, activated)
+        ]
         edge_map[node_id] = edges
         pending.extend(target for _, target, _ in edges)
 
@@ -288,35 +377,6 @@ def verify_resolved_dependency_closure(
             checksums[node_id] = "root"
         identities[node_id] = identity
 
-    compiler_features: dict[str, set[tuple[str, tuple[str, ...], tuple[str, ...]]]] = {}
-    with events.path.open(encoding="utf-8") as stream:
-        for line in stream:
-            if not line.strip():
-                continue
-            row = _load_object(line, "Cargo build event")
-            if row.get("reason") != "compiler-artifact":
-                continue
-            artifact_id = row.get("package_id")
-            if not isinstance(artifact_id, str):
-                raise CargoCoverageArtifactError("compiler artifact package identity is invalid")
-            # SVG本体の通常libは既存の照合が担当する。owner側のテストtargetは比較に含めない。
-            if artifact_id == root_id or artifact_id not in reachable:
-                continue
-            target = row.get("target")
-            if not isinstance(target, dict) or not isinstance(target.get("name"), str):
-                raise CargoCoverageArtifactError("compiler artifact target identity is invalid")
-            target_kinds = target.get("kind")
-            if (not isinstance(target_kinds, list) or not target_kinds
-                    or any(not isinstance(kind, str) or not kind for kind in target_kinds)
-                    or len(target_kinds) != len(set(target_kinds))):
-                raise CargoCoverageArtifactError("compiler artifact target kind is invalid")
-            features = row.get("features")
-            if (not isinstance(features, list) or any(not isinstance(name, str) or not name for name in features)
-                    or len(features) != len(set(features))):
-                raise CargoCoverageArtifactError("compiler artifact effective features are invalid")
-            compiler_features.setdefault(artifact_id, set()).add(
-                (target["name"], tuple(sorted(target_kinds)), tuple(sorted(features)))
-            )
     if compiler_features.keys() != reachable - {root_id}:
         raise CargoCoverageArtifactError("resolved dependency lacks a compiler artifact")
     records: list[tuple[object, ...]] = []
