@@ -211,13 +211,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", required=True, type=Path)
     parser.add_argument("--owner", choices=("svg", "html"), required=True)
     parser.add_argument("--html-source-root", type=Path)
+    parser.add_argument("--receipt-file", type=Path)
     args = parser.parse_args(argv)
     try:
         collection = collect_dependency_coverage(
             args.repo, args.owner, html_source_root=args.html_source_root,
         )
-        print(json.dumps({"schema": "krr-native-dependency-collection-v1", **asdict(collection)},
-                         default=str, sort_keys=True))
+        receipt = json.dumps({"schema": "krr-native-dependency-collection-v1", **asdict(collection)},
+                             default=str, sort_keys=True)
+        if args.receipt_file is None:
+            print(receipt)
+        else:
+            with args.receipt_file.open("x", encoding="utf-8") as stream:
+                stream.write(receipt + "\n")
         return 0
     except (DependencyCollectionError, OSError, ValueError) as error:
         print(f"dependency coverage collection failed: {error}", file=sys.stderr)
