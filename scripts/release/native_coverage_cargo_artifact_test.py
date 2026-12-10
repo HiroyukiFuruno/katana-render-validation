@@ -132,6 +132,58 @@ class CargoCoverageArtifactTest(unittest.TestCase):
     def binding_at(self, path: Path):
         return _bound_file(f"{path}={hashlib.sha256(path.read_bytes()).hexdigest()}", "fixture")
 
+    def _optional_dependency_fixture(
+        self, directory: Path, *, optional: bool = True,
+        feature_definition: str = "dep-alias?/feature",
+    ) -> tuple[FileBinding, FileBinding, Path]:
+        directory.mkdir(parents=True)
+        root_id = "path+file:///owner#" + f"{self.package}@{self.version}"
+        dependency_id = "registry+https://github.com/rust-lang/crates.io-index#dep-name@1.0.0"
+        downstream_id = "registry+https://github.com/rust-lang/crates.io-index#downstream@1.0.0"
+        alias = "dep_alias"
+        package = {**self.package_row, "id": root_id, "source": None,
+                   "dependencies": [{"name": "dep-name", "rename": "dep-alias", "source": CRATES_IO_SOURCE,
+                                     "req": "^1.0.0",
+                                     "kind": None, "optional": optional, "uses_default_features": True,
+                                     "features": [], "target": None}],
+                   "features": {"default": [feature_definition]}}
+        dependency = {"name": "dep-name", "version": "1.0.0", "id": dependency_id,
+                      "source": CRATES_IO_SOURCE, "manifest_path": str(directory / "dep-Cargo.toml"),
+                      "targets": [], "dependencies": [{"name": "downstream", "source": CRATES_IO_SOURCE,
+                                                         "req": "^1.0.0", "kind": None, "optional": False,
+                                                         "uses_default_features": True, "features": [],
+                                                         "target": None}]}
+        downstream = {"name": "downstream", "version": "1.0.0", "id": downstream_id,
+                      "source": CRATES_IO_SOURCE, "manifest_path": str(directory / "downstream-Cargo.toml"),
+                      "targets": [], "dependencies": []}
+        root_dependencies = [{"name": alias, "pkg": dependency_id,
+                              "dep_kinds": [{"kind": None, "target": None}]}]
+        root_node = {"id": root_id, "features": ["default"], "deps": root_dependencies}
+        dependency_node = {"id": dependency_id, "features": ["feature"],
+                           "deps": [{"name": "downstream", "pkg": downstream_id,
+                                     "dep_kinds": [{"kind": None, "target": None}]}]}
+        downstream_node = {"id": downstream_id, "features": [], "deps": []}
+        metadata_path = directory / "metadata.json"
+        metadata_path.write_text(json.dumps({"packages": [package, dependency, downstream],
+                                             "resolve": {"nodes": [root_node, dependency_node,
+                                                                      downstream_node]}}),
+                                 encoding="utf8")
+        events_path = directory / "events.jsonl"
+        events_path.write_text(json.dumps({"reason": "compiler-artifact", "package_id": root_id,
+                                           "target": {"name": "katana_svg_engine", "kind": ["lib"]},
+                                           "profile": {"test": False},
+                                           "features": ["default"]}), encoding="utf8")
+        lock = directory / "Cargo.lock"
+        checksum = "a" * 64
+        lock.write_text(
+            'version = 3\n\n[[package]]\nname = "katana-svg-engine"\nversion = "0.4.26"\n'
+            '\n[[package]]\nname = "dep-name"\nversion = "1.0.0"\n'
+            f'source = "{CRATES_IO_SOURCE}"\nchecksum = "{checksum}"\n'
+            '\n[[package]]\nname = "downstream"\nversion = "1.0.0"\n'
+            f'source = "{CRATES_IO_SOURCE}"\nchecksum = "{checksum}"\n', encoding="utf8",
+        )
+        return self.binding_at(metadata_path), self.binding_at(events_path), lock
+
     def test_resolved_closure_binds_lock_edges_and_compiler_artifacts(self) -> None:
         metadata, events, lock = self._resolved_fixture(self.root / "positive")
         result = verify_resolved_dependency_closure(
@@ -235,6 +287,50 @@ class CargoCoverageArtifactTest(unittest.TestCase):
             verify_resolved_dependency_closure(
                 metadata=metadata, events=events, lockfile=lock, package=self.package,
                 version=self.version, manifest=self.manifest,
+            )
+
+    def test_inactive_optional_features_do_not_reach_unresolved_dependencies(self) -> None:
+        metadata, events, lock = self._optional_dependency_fixture(self.root / "inactive")
+        result = verify_resolved_dependency_closure(
+            metadata=metadata, events=events, lockfile=lock,
+            package=self.package, version=self.version, manifest=self.manifest,
+        )
+        self.assertEqual(tuple(row[0:2] for row in result), ((self.package, self.version),))
+
+    def test_active_optional_features_require_their_compiler_artifact(self) -> None:
+        for index, feature in enumerate(("dep:dep-alias", "dep-alias/feature")):
+            metadata, events, lock = self._optional_dependency_fixture(
+                self.root / f"active-{index}", feature_definition=feature,
+            )
+            with self.subTest(feature=feature):
+                with self.assertRaisesRegex(CargoCoverageArtifactError,
+                                             "resolved dependency lacks a compiler artifact"):
+                    verify_resolved_dependency_closure(
+                        metadata=metadata, events=events, lockfile=lock,
+                        package=self.package, version=self.version, manifest=self.manifest,
+                    )
+
+    def test_mandatory_renamed_hyphenated_dependency_requires_its_artifact(self) -> None:
+        metadata, events, lock = self._optional_dependency_fixture(
+            self.root / "mandatory-renamed", optional=False,
+        )
+        with self.assertRaisesRegex(CargoCoverageArtifactError,
+                                     "resolved dependency lacks a compiler artifact"):
+            verify_resolved_dependency_closure(
+                metadata=metadata, events=events, lockfile=lock,
+                package=self.package, version=self.version, manifest=self.manifest,
+            )
+
+
+    def test_unknown_parent_feature_does_not_exempt_a_missing_dependency(self) -> None:
+        metadata, events, lock = self._optional_dependency_fixture(self.root / "unknown-feature")
+        event = json.loads(events.path.read_text())
+        event["features"].append("undeclared")
+        events.path.write_text(json.dumps(event))
+        with self.assertRaisesRegex(CargoCoverageArtifactError, "lacks a compiler artifact"):
+            verify_resolved_dependency_closure(
+                metadata=metadata, events=self.binding_at(events.path), lockfile=lock,
+                package=self.package, version=self.version, manifest=self.manifest,
             )
 
 
