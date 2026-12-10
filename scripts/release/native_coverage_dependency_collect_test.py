@@ -6,8 +6,12 @@ import tempfile
 import unittest
 
 from native_coverage_dependency_source import CRATES_IO_SOURCE
-from native_nextest_coverage_commands import paired_metadata_arguments, paired_nextest_arguments
-from native_nextest_dependency_collect import DependencyCollectionError, _remap_flags, _verify_cargo_source
+from native_nextest_coverage_commands import (
+    paired_metadata_arguments, paired_nextest_arguments, shared_nextest_arguments,
+)
+from native_nextest_dependency_collect import (
+    DependencyCollectionError, _remap_flags, _verify_cargo_source, _verify_shared_workspace_metadata,
+)
 
 
 class DependencyCollectorTest(unittest.TestCase):
@@ -47,6 +51,38 @@ class DependencyCollectorTest(unittest.TestCase):
         self.assertEqual(metadata[:4], ["cargo", "metadata", "--format-version", "1"])
         with self.assertRaisesRegex(ValueError, "requires Cargo"):
             paired_metadata_arguments(cargo, "")
+
+    def test_shared_nextest_uses_two_member_workspace_without_dependency_coverage(self) -> None:
+        arguments = shared_nextest_arguments(Path("/repo"), "1")
+        self.assertIn("--workspace", arguments)
+        self.assertIn("--all-targets", arguments)
+        self.assertIn("--all-features", arguments)
+        self.assertIn("--locked", arguments)
+        self.assertIn("--cargo-message-format", arguments)
+        self.assertIn("json", arguments)
+        self.assertNotIn("--dep-coverage", arguments)
+
+    def test_shared_metadata_requires_exact_svg_and_html_members(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            svg = root / "svg"
+            metadata = root / "metadata.json"
+            expected = [
+                {"id": "path+svg", "name": "katana-svg-engine", "manifest_path": str(svg / "Cargo.toml")},
+                {"id": "path+html", "name": "katana-render-html", "manifest_path": str(root / "html/Cargo.toml")},
+            ]
+            metadata.write_text(json.dumps({
+                "workspace_root": str(root), "workspace_members": ["path+svg", "path+html"],
+                "packages": expected,
+            }))
+            _verify_shared_workspace_metadata(metadata, root, svg)
+            expected[1]["manifest_path"] = str(root / "wrong/Cargo.toml")
+            metadata.write_text(json.dumps({
+                "workspace_root": str(root), "workspace_members": ["path+svg", "path+html"],
+                "packages": expected,
+            }))
+            with self.assertRaisesRegex(DependencyCollectionError, "exactly SVG and HTML"):
+                _verify_shared_workspace_metadata(metadata, root, svg)
 
 
 if __name__ == "__main__":

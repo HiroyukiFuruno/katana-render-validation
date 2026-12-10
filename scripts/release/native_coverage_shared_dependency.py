@@ -1,0 +1,168 @@
+"""Verify both test suites from one source-bound SVG compilation."""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+import hashlib
+import json
+from pathlib import Path
+from typing import cast
+
+from native_coverage_cargo_artifact import (
+    _load_object,
+    _lock_rows,
+    _package_rows,
+    _production_edges,
+    _resolve_nodes,
+    read_library_compilation,
+    verify_resolved_dependency_closure,
+)
+from native_coverage_dependency_llvm import FileBinding, _verify_stable, merge_and_export
+from native_coverage_dependency_pair import Collection, PackageInputs, _record
+from native_coverage_dependency_report import validate_dependency_union_report
+from native_coverage_dependency_source import CRATES_IO_SOURCE, verify_dependency_source
+from native_coverage_nextest_recording import read_recording
+from native_coverage_result import JsonObject
+from native_nextest_coverage_commands import OWNER_PACKAGES
+
+
+def verify_shared_lock(lock: Path, svg_lock: Path, html_lock: Path) -> str:
+    """Admit only published inputs held by at least one of the two original locks."""
+    def registry_row(row: JsonObject) -> tuple[object, ...]:
+        return tuple(row.get(key) for key in ("name", "version", "source", "checksum"))
+
+    original = {
+        registry_row(row)
+        for source in (svg_lock, html_lock)
+        for row in _lock_rows(source, None)
+        if row.get("source") == CRATES_IO_SOURCE
+    }
+    digest = hashlib.sha256(lock.read_bytes()).hexdigest()
+    local = []
+    for row in _lock_rows(lock, digest):
+        if row.get("source") is None:
+            local.append(row.get("name"))
+        elif registry_row(row) not in original:
+            raise ValueError(f"shared coverage selected an unbound version or checksum: {row.get('name')}")
+    if local.count(OWNER_PACKAGES["svg"]) != 1 or local.count(OWNER_PACKAGES["html"]) != 1 or len(local) != 2:
+        raise ValueError("shared coverage requires exactly the two local owner packages")
+    return digest
+
+
+def _suite_binaries(collection: Collection, workspace: Path) -> tuple[dict[str, list[str]], dict[str, int]]:
+    metadata = _load_object(collection.cargo_metadata.path.read_text(encoding="utf-8"), "Cargo metadata")
+    if metadata.get("workspace_root") != str(workspace):
+        raise ValueError("shared coverage metadata belongs to another workspace")
+    packages = _package_rows(metadata)
+    expected = {OWNER_PACKAGES[lane]: str(workspace / lane / "Cargo.toml") for lane in ("svg", "html")}
+    owners = {pkg_id: str(row["name"]) for pkg_id, row in packages.items()
+              if row.get("source") is None and expected.get(str(row.get("name"))) == row.get("manifest_path")}
+    if set(owners.values()) != expected.keys() or len(owners) != 2:
+        raise ValueError("shared coverage metadata lacks the original owner roles")
+    roles = {name: pkg_id for pkg_id, name in owners.items()}
+    svg = roles[OWNER_PACKAGES["svg"]]
+    html = roles[OWNER_PACKAGES["html"]]
+    bridge = [pkg_id for pkg_id, row in packages.items()
+              if row.get("name") == OWNER_PACKAGES["bridge"] and row.get("source") == CRATES_IO_SOURCE]
+    if len(bridge) != 1:
+        raise ValueError("shared coverage requires exactly one registry Bridge package")
+    nodes = _resolve_nodes(metadata)
+    for origin, destination in ((html, svg), (html, bridge[0]), (bridge[0], svg)):
+        if origin not in nodes or not any(
+            selected == destination and any(kind == "normal" for kind, _ in kinds)
+            for _, selected, kinds in _production_edges(nodes[origin], nodes)
+        ):
+            raise ValueError("HTML and Bridge must resolve the same compiled SVG owner")
+
+    binary_owners = {}
+    with collection.cargo_events.path.open(encoding="utf-8") as events:
+        for line in events:
+            if not line.strip():
+                continue
+            row = _load_object(line, "Cargo build event")
+            if row.get("reason") != "compiler-artifact":
+                continue
+            binary, pkg_id = row.get("executable"), row.get("package_id")
+            if isinstance(binary, str) and isinstance(pkg_id, str) and pkg_id in owners:
+                if binary in binary_owners:
+                    raise ValueError("multiple owner compiler artifacts for one test executable")
+                binary_owners[binary] = owners[pkg_id]
+
+    recording = read_recording(collection.nextest_archive.path, collection.nextest_archive.digest,
+                               collection.nextest_run_id, collection.target_directory)
+    bins: dict[str, list[str]] = {name: [] for name in expected}
+    counts = dict.fromkeys(expected, 0)
+    for row in cast(list[JsonObject], recording["binaries"]):
+        binary = str(row["binaryPath"])
+        owner = binary_owners.get(binary)
+        if owner is None:
+            raise ValueError("recorded test executable was not built from either owner package")
+        bins[owner].append(f"{binary}={row['binarySha256']}")
+        counts[owner] += cast(int, row["matchedTests"])
+    if any(count <= 0 for count in counts.values()):
+        raise ValueError("shared coverage must execute tests from both owner packages")
+    return bins, counts
+
+
+def verify_shared_dependency(
+    *, package: PackageInputs, collection: Collection, workspace: Path, target: str,
+    llvm_profdata: FileBinding, llvm_cov: FileBinding, output: Path,
+) -> JsonObject:
+    """Apply the existing line policy after one build and one unfiltered test run."""
+    if (not output.is_absolute() or output.resolve(strict=True) != output or not output.is_dir()
+            or any(output.iterdir())):
+        raise ValueError("shared verification output must be an empty canonical directory")
+    rustc_facts = collection.rustc_facts
+    if rustc_facts is None or not collection.profiles:
+        raise ValueError("shared coverage requires recorded compiler facts and physical profiles")
+    files = (collection.cargo_metadata, collection.cargo_events, collection.nextest_archive,
+             rustc_facts, *collection.profiles, llvm_profdata, llvm_cov)
+    _verify_stable(files)
+    if [line for line in rustc_facts.path.read_text().splitlines() if line.startswith("host:")] != [f"host: {target}"]:
+        raise ValueError("shared coverage target differs from the recorded Rust host")
+
+    source = verify_dependency_source(**asdict(package))
+    lock = workspace / "Cargo.lock"
+    lock_sha256 = verify_shared_lock(lock, package.owner_root / "Cargo.lock", package.lockfile)
+    manifest = workspace / "svg/Cargo.toml"
+    compilation = read_library_compilation(
+        metadata=collection.cargo_metadata, events=collection.cargo_events,
+        manifest=manifest, package=package.package, version=package.version, target=target,
+        output_root=collection.target_directory, registry_dependency=False,
+        explicit_target=collection.explicit_target,
+    )
+    closure = verify_resolved_dependency_closure(
+        metadata=collection.cargo_metadata, events=collection.cargo_events, lockfile=lock,
+        package=package.package, version=package.version, manifest=manifest, lock_sha256=lock_sha256,
+    )
+    bins, counts = _suite_binaries(collection, workspace)
+
+    def export(name: str, binaries: list[str]) -> object:
+        destination = output / name
+        destination.mkdir()
+        result = merge_and_export(
+            profdata=[_record(profile) for profile in collection.profiles], binary=binaries,
+            llvm_profdata=_record(llvm_profdata), llvm_cov=_record(llvm_cov), output_dir=destination,
+        )
+        with Path(cast(str, result["export"])).open("rb") as stream:
+            return json.load(stream)
+
+    owner_objects, html_objects = bins[package.package], bins[OWNER_PACKAGES["html"]]
+    # 共有profileを役割ごとの実行ファイルでも読み、合算時の行マッピングが欠けないことを照合する。
+    native = export("owner", owner_objects)
+    consumer = export("consumer", html_objects)
+    combined = export("combined", owner_objects + html_objects)
+    _verify_stable(files)
+    if hashlib.sha256(lock.read_bytes()).hexdigest() != lock_sha256:
+        raise ValueError("shared coverage lock changed during verification")
+    totals = validate_dependency_union_report(
+        native, consumer, combined, virtual_root=f"/krr/coverage/{package.package}",
+        source_paths=source.rust_sources, owner=package.package,
+        physical_roots=(str(workspace / "svg"), str(package.owner_root), str(package.dependency_root)),
+    )
+    return {"schema": "krr-native-shared-dependency-coverage-v2", "package": source.package,
+            "version": source.version, "ownerCommit": source.owner_commit, "sourceSha256": source.source_sha256,
+            "archiveSha256": source.archive_sha256, "lockSha256": source.lock_sha256,
+            "runId": collection.nextest_run_id, "suiteCounts": counts, "sharedLockSha256": lock_sha256,
+            "dependencyGraphSha256": hashlib.sha256(json.dumps(closure, separators=(",", ":")).encode()).hexdigest(),
+            "rustcFactsSha256": rustc_facts.digest, "compilation": asdict(compilation), "lines": totals}
