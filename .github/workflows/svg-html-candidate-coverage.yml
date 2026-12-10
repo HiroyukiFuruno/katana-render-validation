@@ -318,6 +318,7 @@ jobs:
           }, sort_keys=True))
           PY
       - name: Project SVG uncovered coverage ranges
+        id: svg-coverage-projection
         if: >-
           failure() && github.event_name == 'workflow_dispatch' &&
           github.ref == 'refs/heads/release/svg-html-effective-dependency-observation' &&
@@ -466,7 +467,7 @@ jobs:
               "scopes": scopes,
           }
           destination = output_root / "svg-coverage-diagnostic.json"
-          with destination.open("xb") as stream:
+          with destination.open("x", encoding="utf-8") as stream:
               json.dump(projection, stream, sort_keys=True, separators=(",", ":"))
               stream.write("\n")
           print(json.dumps(projection, sort_keys=True, separators=(",", ":")))
@@ -499,7 +500,8 @@ jobs:
         if: >-
           failure() && github.event_name == 'workflow_dispatch' &&
           github.ref == 'refs/heads/release/svg-html-effective-dependency-observation' &&
-          steps.measure.outcome == 'failure'
+          steps.measure.outcome == 'failure' &&
+          steps.svg-coverage-projection.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: svg-coverage-diagnostic-${{ github.run_attempt }}
