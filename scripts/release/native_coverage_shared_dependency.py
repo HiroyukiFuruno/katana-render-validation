@@ -14,6 +14,7 @@ from native_coverage_cargo_artifact import (
     _package_rows,
     _production_edges,
     _resolve_nodes,
+    LibraryCompilation,
     read_library_compilation,
     verify_resolved_dependency_closure,
 )
@@ -104,8 +105,30 @@ def _suite_binaries(collection: Collection, workspace: Path) -> tuple[dict[str, 
     return bins, counts
 
 
+def _consumer_compilations(collection: Collection, target: str) -> dict[str, LibraryCompilation]:
+    metadata = _load_object(collection.cargo_metadata.path.read_text(encoding="utf-8"), "Cargo metadata")
+    packages = _package_rows(metadata)
+    compiled = {}
+    for lane, registry in (("html", False), ("bridge", True)):
+        name = OWNER_PACKAGES[lane]
+        matches = [row for row in packages.values() if row.get("name") == name]
+        if len(matches) != 1:
+            raise ValueError(f"shared coverage has no unique compiled {lane} package")
+        row = matches[0]
+        manifest, version = row.get("manifest_path"), row.get("version")
+        if not isinstance(manifest, str) or not isinstance(version, str):
+            raise ValueError(f"shared coverage has an invalid compiled {lane} identity")
+        compiled[name] = read_library_compilation(
+            metadata=collection.cargo_metadata, events=collection.cargo_events,
+            manifest=Path(manifest), package=name, version=version, target=target,
+            output_root=collection.target_directory, registry_dependency=registry,
+            explicit_target=collection.explicit_target,
+        )
+    return compiled
+
+
 def verify_shared_dependency(
-    *, package: PackageInputs, collection: Collection, workspace: Path, target: str,
+    *, package: PackageInputs, collection: Collection, workspace: Path, lock_sha256: str, target: str,
     llvm_profdata: FileBinding, llvm_cov: FileBinding, output: Path,
 ) -> JsonObject:
     """Apply the existing line policy after one build and one unfiltered test run."""
@@ -123,7 +146,8 @@ def verify_shared_dependency(
 
     source = verify_dependency_source(**asdict(package))
     lock = workspace / "Cargo.lock"
-    lock_sha256 = verify_shared_lock(lock, package.owner_root / "Cargo.lock", package.lockfile)
+    if verify_shared_lock(lock, package.owner_root / "Cargo.lock", package.lockfile) != lock_sha256:
+        raise ValueError("shared coverage lock differs from the admitted lock")
     manifest = workspace / "svg/Cargo.toml"
     compilation = read_library_compilation(
         metadata=collection.cargo_metadata, events=collection.cargo_events,
@@ -135,6 +159,7 @@ def verify_shared_dependency(
         metadata=collection.cargo_metadata, events=collection.cargo_events, lockfile=lock,
         package=package.package, version=package.version, manifest=manifest, lock_sha256=lock_sha256,
     )
+    compiled = _consumer_compilations(collection, target)
     bins, counts = _suite_binaries(collection, workspace)
 
     def export(name: str, binaries: list[str]) -> object:
@@ -160,9 +185,11 @@ def verify_shared_dependency(
         source_paths=source.rust_sources, owner=package.package,
         physical_roots=(str(workspace / "svg"), str(package.owner_root), str(package.dependency_root)),
     )
+    fingerprint = {"metadataSha256": collection.cargo_metadata.digest, "svgClosure": closure,
+                   "compiledConsumers": {name: asdict(unit) for name, unit in compiled.items()}}
     return {"schema": "krr-native-shared-dependency-coverage-v2", "package": source.package,
             "version": source.version, "ownerCommit": source.owner_commit, "sourceSha256": source.source_sha256,
             "archiveSha256": source.archive_sha256, "lockSha256": source.lock_sha256,
             "runId": collection.nextest_run_id, "suiteCounts": counts, "sharedLockSha256": lock_sha256,
-            "dependencyGraphSha256": hashlib.sha256(json.dumps(closure, separators=(",", ":")).encode()).hexdigest(),
+            "dependencyGraphSha256": hashlib.sha256(json.dumps(fingerprint, sort_keys=True).encode()).hexdigest(),
             "rustcFactsSha256": rustc_facts.digest, "compilation": asdict(compilation), "lines": totals}

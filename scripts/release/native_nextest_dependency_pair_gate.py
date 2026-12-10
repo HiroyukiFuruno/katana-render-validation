@@ -156,7 +156,7 @@ def _collect(output: Path, repo: Path, owner: str, environment: dict[str, str],
 
 def _prepare_collection_workspace(
     workspace: Path, svg: Path, html: Path, host: str, output: Path, environment: dict[str, str],
-) -> Path:
+) -> tuple[Path, str]:
     svg_source, _ = prepare_shared_workspace(workspace, svg, html)
     capacity_reference = Path("scripts/build/capacity-reference.json")
     policy = (html / capacity_reference).read_bytes()
@@ -173,14 +173,15 @@ def _prepare_collection_workspace(
     resolve = [*_cargo_command(), "metadata", "--offline", "--all-features", "--format-version", "1",
                "--filter-platform", host]
     _run(output, "resolve-shared-workspace", resolve, workspace, environment)
-    verify_shared_lock(lock, svg / "Cargo.lock", html / "Cargo.lock")
+    lock_sha256 = verify_shared_lock(lock, svg / "Cargo.lock", html / "Cargo.lock")
+    _run(output, "admit-shared-workspace-lock", [*resolve, "--locked"], workspace, environment)
 
     validation = Path("node_modules/katana-render-validation")
     installed = _canonical_directory(html / validation, "installed validation package")
     (workspace / validation).parent.mkdir()
     shutil.copytree(installed, workspace / validation, symlinks=True)
     verify_shared_workspace(workspace, svg, html)
-    return svg_source
+    return svg_source, lock_sha256
 
 
 def run_pair(*, svg_repo: Path, html_repo: Path, output: Path, svg_archive: Path | None,
@@ -217,10 +218,11 @@ def run_pair(*, svg_repo: Path, html_repo: Path, output: Path, svg_archive: Path
     verification.mkdir()
     if shared_workspace:
         workspace = output / "workspace"
-        svg_source = _prepare_collection_workspace(workspace, svg_repo, html_repo, host, output, environment)
+        svg_source, lock_sha256 = _prepare_collection_workspace(workspace, svg_repo, html_repo, host, output, environment)
         shared = _collect(output, workspace, "shared", environment, source=svg_source)
         verify_shared_workspace(workspace, svg_repo, html_repo)
-        result = verify_shared_dependency(package=package, collection=shared, workspace=workspace, target=host,
+        result = verify_shared_dependency(package=package, collection=shared, workspace=workspace,
+                                          lock_sha256=lock_sha256, target=host,
                                           llvm_profdata=profdata, llvm_cov=cov, output=verification)
         verify_shared_workspace(workspace, svg_repo, html_repo)
     else:
