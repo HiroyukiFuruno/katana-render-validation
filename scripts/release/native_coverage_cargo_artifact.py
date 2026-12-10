@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import json
 from pathlib import Path
 import re
+import tomllib
 from typing import cast
 
-from native_coverage_dependency_llvm import FileBinding, _verify_stable
+from native_coverage_dependency_llvm import FileBinding, _file_stamp, _verify_stable
 from native_coverage_dependency_source import CRATES_IO_SOURCE
 from native_coverage_result import JsonObject
 
@@ -154,3 +156,177 @@ def read_library_compilation(
 def require_same_library_compilation(owner: LibraryCompilation, dependency: LibraryCompilation) -> None:
     if owner != dependency:
         raise CargoCoverageArtifactError("owner and registry library target, profile, or effective features differ")
+
+
+def _package_rows(document: JsonObject) -> dict[str, JsonObject]:
+    rows = document.get("packages")
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise CargoCoverageArtifactError("Cargo metadata package list is invalid")
+    result = {row.get("id"): row for row in rows if isinstance(row.get("id"), str)}
+    if len(result) != len(rows):
+        raise CargoCoverageArtifactError("Cargo package identities are missing or duplicated")
+    return cast(dict[str, JsonObject], result)
+
+
+def _resolve_nodes(document: JsonObject) -> dict[str, JsonObject]:
+    resolve = _object(document.get("resolve"), "Cargo resolve")
+    rows = resolve.get("nodes")
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise CargoCoverageArtifactError("Cargo resolve node list is invalid")
+    result = {row.get("id"): row for row in rows if isinstance(row.get("id"), str)}
+    if len(result) != len(rows):
+        raise CargoCoverageArtifactError("Cargo resolve node identities are missing or duplicated")
+    return cast(dict[str, JsonObject], result)
+
+
+def _production_edges(node: JsonObject, nodes: dict[str, JsonObject]) -> list[tuple[str, str, tuple[tuple[str, str], ...]]]:
+    dependencies = node.get("deps")
+    if not isinstance(dependencies, list):
+        raise CargoCoverageArtifactError("Cargo resolve dependency edges are invalid")
+    edges: list[tuple[str, str, tuple[tuple[str, str], ...]]] = []
+    for dependency in dependencies:
+        if not isinstance(dependency, dict) or set(dependency) != {"name", "pkg", "dep_kinds"}:
+            raise CargoCoverageArtifactError("Cargo resolve dependency edge shape is invalid")
+        alias, target_id, kinds = dependency["name"], dependency["pkg"], dependency["dep_kinds"]
+        if (not isinstance(alias, str) or not alias or not isinstance(target_id, str)
+                or target_id not in nodes or not isinstance(kinds, list) or not kinds):
+            raise CargoCoverageArtifactError("Cargo resolve dependency edge is invalid")
+        selected: list[tuple[str, str]] = []
+        for kind in kinds:
+            if (not isinstance(kind, dict) or set(kind) != {"kind", "target"}
+                    or kind["kind"] not in (None, "normal", "build", "dev")
+                    or (kind["target"] is not None and not isinstance(kind["target"], str))):
+                raise CargoCoverageArtifactError("Cargo resolve dependency kind or target is invalid")
+            if kind["kind"] in (None, "normal", "build"):
+                selected.append((kind["kind"] or "normal", kind["target"] or ""))
+        if selected:
+            edges.append((alias, target_id, tuple(sorted(selected))))
+    return edges
+
+
+def _lock_rows(lockfile: Path, expected_sha256: str | None) -> list[JsonObject]:
+    if (not lockfile.is_absolute() or lockfile.resolve(strict=True) != lockfile
+            or not lockfile.is_file() or lockfile.name != "Cargo.lock"):
+        raise CargoCoverageArtifactError("Cargo.lock path is not canonical")
+    try:
+        stamp = _file_stamp(lockfile, "Cargo.lock")
+        raw = lockfile.read_bytes()
+        if _file_stamp(lockfile, "Cargo.lock") != stamp:
+            raise CargoCoverageArtifactError("Cargo.lock changed during verification")
+        if expected_sha256 is not None and hashlib.sha256(raw).hexdigest() != expected_sha256:
+            raise CargoCoverageArtifactError("coverage lock differs from the verified source lock")
+        lock = tomllib.loads(raw.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        raise CargoCoverageArtifactError("Cargo.lock cannot be read") from error
+    rows = lock.get("package")
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise CargoCoverageArtifactError("Cargo.lock package list is invalid")
+    return cast(list[JsonObject], rows)
+
+
+def _package_identity(row: JsonObject, is_root: bool) -> tuple[str, str, str]:
+    name, version = row.get("name"), row.get("version")
+    source = row.get("source")
+    if (not isinstance(name, str) or not isinstance(version, str)
+            or (source is not None and not isinstance(source, str))):
+        raise CargoCoverageArtifactError("Cargo package identity is invalid")
+    if is_root:
+        return name, version, "root"
+    if source != CRATES_IO_SOURCE:
+        raise CargoCoverageArtifactError("coverage dependency source is not the published registry")
+    return name, version, source
+
+
+def verify_resolved_dependency_closure(
+    *, metadata: FileBinding, events: FileBinding, lockfile: Path,
+    package: str, version: str, manifest: Path, lock_sha256: str | None = None,
+) -> tuple[tuple[object, ...], ...]:
+    """Bind normal/build resolved edges to lock rows and real compiler artifacts."""
+    _verify_stable((metadata, events))
+    document = _load_object(metadata.path.read_text(encoding="utf-8"), "Cargo metadata")
+    packages, nodes = _package_rows(document), _resolve_nodes(document)
+    selected = [row for row in packages.values() if row.get("name") == package
+                and row.get("version") == version and row.get("manifest_path") == str(manifest)]
+    if len(selected) != 1:
+        raise CargoCoverageArtifactError("resolved owner package is not unique")
+    root_id = cast(str, selected[0]["id"])
+    reachable: set[str] = set()
+    edge_map: dict[str, list[tuple[str, str, tuple[tuple[str, str], ...]]]] = {}
+    pending = [root_id]
+    while pending:
+        node_id = pending.pop()
+        if node_id in reachable:
+            continue
+        if node_id not in nodes or node_id not in packages:
+            raise CargoCoverageArtifactError("Cargo resolve references an unknown package")
+        reachable.add(node_id)
+        edges = _production_edges(nodes[node_id], nodes)
+        edge_map[node_id] = edges
+        pending.extend(target for _, target, _ in edges)
+
+    lock_rows = _lock_rows(lockfile, lock_sha256)
+    checksums: dict[str, str] = {}
+    identities: dict[str, tuple[str, str, str]] = {}
+    for node_id in reachable:
+        identity = _package_identity(packages[node_id], node_id == root_id)
+        name, node_version, source = identity
+        raw_source = packages[node_id].get("source")
+        expected_source = None if raw_source is None or (
+            isinstance(raw_source, str) and raw_source.startswith("path+")
+        ) else raw_source
+        matches = [row for row in lock_rows if row.get("name") == name
+                   and row.get("version") == node_version
+                   and row.get("source") == expected_source]
+        if len(matches) != 1:
+            raise CargoCoverageArtifactError("Cargo.lock does not bind the resolved dependency source")
+        checksum = matches[0].get("checksum")
+        if source != "root":
+            if not isinstance(checksum, str) or re.fullmatch(r"[0-9a-f]{64}", checksum) is None:
+                raise CargoCoverageArtifactError("Cargo.lock registry checksum is invalid")
+            checksums[node_id] = checksum
+        else:
+            checksums[node_id] = "root"
+        identities[node_id] = identity
+
+    compiler_features: dict[str, set[tuple[str, tuple[str, ...], tuple[str, ...]]]] = {}
+    with events.path.open(encoding="utf-8") as stream:
+        for line in stream:
+            if not line.strip():
+                continue
+            row = _load_object(line, "Cargo build event")
+            if row.get("reason") != "compiler-artifact":
+                continue
+            artifact_id = row.get("package_id")
+            if not isinstance(artifact_id, str):
+                raise CargoCoverageArtifactError("compiler artifact package identity is invalid")
+            # SVG本体の通常libは既存の照合が担当する。owner側のテストtargetは比較に含めない。
+            if artifact_id == root_id or artifact_id not in reachable:
+                continue
+            target = row.get("target")
+            if not isinstance(target, dict) or not isinstance(target.get("name"), str):
+                raise CargoCoverageArtifactError("compiler artifact target identity is invalid")
+            target_kinds = target.get("kind")
+            if (not isinstance(target_kinds, list) or not target_kinds
+                    or any(not isinstance(kind, str) or not kind for kind in target_kinds)
+                    or len(target_kinds) != len(set(target_kinds))):
+                raise CargoCoverageArtifactError("compiler artifact target kind is invalid")
+            features = row.get("features")
+            if (not isinstance(features, list) or any(not isinstance(name, str) or not name for name in features)
+                    or len(features) != len(set(features))):
+                raise CargoCoverageArtifactError("compiler artifact effective features are invalid")
+            compiler_features.setdefault(artifact_id, set()).add(
+                (target["name"], tuple(sorted(target_kinds)), tuple(sorted(features)))
+            )
+    if compiler_features.keys() != reachable - {root_id}:
+        raise CargoCoverageArtifactError("resolved dependency lacks a compiler artifact")
+    records: list[tuple[object, ...]] = []
+    for node_id in reachable:
+        name, node_version, source = identities[node_id]
+        edges = []
+        for alias, target_id, kinds in edge_map[node_id]:
+            target_name, target_version, target_source = identities[target_id]
+            edges.append((alias, target_name, target_version, target_source, kinds))
+        records.append((name, node_version, source, checksums[node_id],
+                        tuple(sorted(compiler_features.get(node_id, ()))), tuple(sorted(edges))))
+    _verify_stable((metadata, events))
+    return tuple(sorted(records, key=lambda row: (str(row[0]), str(row[1]), str(row[2]), str(row[3]), str(row[5]))))

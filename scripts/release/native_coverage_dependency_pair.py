@@ -7,7 +7,11 @@ import json
 from pathlib import Path
 from typing import cast
 
-from native_coverage_cargo_artifact import read_library_compilation, require_same_library_compilation
+from native_coverage_cargo_artifact import (
+    read_library_compilation,
+    require_same_library_compilation,
+    verify_resolved_dependency_closure,
+)
 from native_coverage_dependency_llvm import FileBinding, _verify_stable, merge_and_export
 from native_coverage_dependency_report import validate_dependency_union_report
 from native_coverage_dependency_source import verify_dependency_source
@@ -92,6 +96,18 @@ def verify_dependency_pair(
         target=target, output_root=dependency.target_directory, registry_dependency=True,
         explicit_target=dependency.explicit_target,
     )
+    owner_dependencies = verify_resolved_dependency_closure(
+        metadata=owner.cargo_metadata, events=owner.cargo_events,
+        lockfile=package.owner_root / "Cargo.lock", package=package.package,
+        version=package.version, manifest=package.owner_root / "Cargo.toml",
+    )
+    external_dependencies = verify_resolved_dependency_closure(
+        metadata=dependency.cargo_metadata, events=dependency.cargo_events,
+        lockfile=package.lockfile, package=package.package,
+        version=package.version, manifest=package.dependency_root / "Cargo.toml", lock_sha256=source.lock_sha256,
+    )
+    if owner_dependencies != external_dependencies:
+        raise ValueError("owner and registry resolved dependency closures differ")
     require_same_library_compilation(native, external)
     owner_objects = _recorded_binaries(owner)
     dependency_objects = _recorded_binaries(dependency)
