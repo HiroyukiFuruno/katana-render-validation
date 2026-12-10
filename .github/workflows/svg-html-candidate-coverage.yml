@@ -153,6 +153,10 @@ jobs:
                   return stream.read(limit).decode(errors="replace")
 
           failed = []
+          collector_steps = {
+              "llvm-cov-version", "nextest-version", "rustc-version", "metadata-before",
+              "tests", "nextest-export", "metadata-after",
+          }
           for stage in stages:
               stage_dir = root / stage
               try:
@@ -173,8 +177,19 @@ jobs:
                       ("coverage", r"uncovered|unmeasured|llvm-cov export"),
                       ("capacity-guard", r"capacity admission|capacity limit|capacity guard"),
                       ("archive", r"archive.*failed|failed to export"),
+                      ("recording", r"nextest.*record|exactly one run UUID"),
+                      ("profile-inventory", r"attempt-bound LLVM profiles|duplicate LLVM profiles"),
+                      ("metadata-identity", r"metadata changed|different SVG source|members are not exactly"),
+                      ("physical-file", r"physical.*file|physical identity|changed while"),
                   ) if re.search(pattern, diagnostic, re.IGNORECASE)
               ]
+              collector_results = [
+                  {"stage": name, "exit": int(code)}
+                  for name, code in re.findall(
+                      r'"rootCoverageStage": "([a-z-]+)", "exit": (-?\d{1,3}), "logs":',
+                      diagnostic,
+                  ) if name in collector_steps
+              ] if stage == "pair/collect-shared" else []
               failures = re.findall(
                   r"(?m)^\s*(?:FAIL|TIMEOUT|ABORT)\s+\[\s*[0-9.]+s\]\s+\(\s*\d+/\d+\)\s+"
                   r"katana-(?:svg-engine|render-html)(?:::[A-Za-z0-9_-]+)?"
@@ -187,6 +202,8 @@ jobs:
                   "categories": categories,
                   "rustErrorCodes": sorted(set(re.findall(r"\berror\[(E[0-9]{4})\]", diagnostic))),
                   "failedCases": sorted(set(failures))[:20],
+                  "collectorResults": collector_results,
+                  "osErrorNumbers": sorted(set(re.findall(r"\[Errno (\d{1,3})\]", diagnostic))),
               })
           print(json.dumps({"schema": "krr-native-coverage-failure-projection-v1", "failedStages": failed}, sort_keys=True))
           PY
