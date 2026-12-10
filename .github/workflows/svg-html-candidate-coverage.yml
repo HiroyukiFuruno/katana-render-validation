@@ -264,6 +264,7 @@ jobs:
                       ("test-results", r"test run failed|tests failed|test result: FAILED"),
                       ("coverage", r"uncovered|unmeasured|llvm-cov export"),
                       ("capacity-guard", r"capacity admission|capacity limit|capacity guard"),
+                      ("capacity-workspace", r"shared coverage (?:workspace shape differs from its fixed members|member package names differ from their fixed owners|profile differs from its fixed pool|requires only the fixed SVG path patch|root contains unsupported configuration)"),
                       ("archive", r"archive.*failed|failed to export"),
                       ("recording", r"nextest.*record|exactly one run UUID"),
                       ("profile-inventory", r"attempt-bound LLVM profiles|duplicate LLVM profiles"),
@@ -294,7 +295,7 @@ jobs:
                       paired_error_format = "unrecognized" if stderr else "empty"
               failures = re.findall(
                   r"(?m)^\s*(?:FAIL|TIMEOUT|ABORT)\s+\[\s*[0-9.]+s\]\s+\(\s*\d+/\d+\)\s+"
-                  r"katana-(?:svg-engine|render-html)(?:::[A-Za-z0-9_-]+)?"
+                  r"katana-(?:svg-engine|render-html|diagram-bridge)(?:::[A-Za-z0-9_-]+)?"
                   r"\s+([A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*){1,12})\s*$",
                   diagnostic,
               )
