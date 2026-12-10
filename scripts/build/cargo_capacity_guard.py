@@ -66,6 +66,9 @@ CANONICAL_UUID_RE = re.compile(
 RETRY_PROFILE_RE = re.compile(
     r"krr-nextest-retry-(?P<uuid>[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})-%4m\.profraw"
 )
+PAIRED_PROFILE_RE = re.compile(
+    r"krr-nextest-pair-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}-%4m\.profraw"
+)
 JsonObject = dict[str, object]
 SWIFTPM_RELEASE_LIBRARIES = {"apple-cf": "AppleCFBridge", "coretext-rs": "CoreTextBridge"}
 SWIFTPM_COVERAGE_TARGETS = frozenset({
@@ -1238,6 +1241,8 @@ def _validate_coverage_environment(root: Path, target: Path, selected: Path,
             valid = isinstance(profile_name, str) and DIAGNOSTIC_PROFILE_RE.fullmatch(profile_name) is not None
         elif profile_pool_name == "retry":
             valid = isinstance(profile_name, str) and RETRY_PROFILE_RE.fullmatch(profile_name) is not None
+        elif profile_pool_name == "paired":
+            valid = isinstance(profile_name, str) and PAIRED_PROFILE_RE.fullmatch(profile_name) is not None
         else:
             valid = profile_name == profile_pool_name
         if not valid:
@@ -1262,10 +1267,12 @@ def _coverage_nextest_collection_selection(root: Path, target: Path, command: li
                                            environment: Mapping[str, str]) -> tuple[str, Path]:
     selected = target / "llvm-cov-target"
     output = root / "tmp/quality/standalone-performance-coverage/root.json"
-    config = _root_coverage_commands().nextest_user_config(root)
     words = _unwrap_cargo(command)
+    if "--cargo-message-format" in words:
+        return _coverage_paired_nextest_selection(root, target, words, environment)
     if "--no-report" in words:
         return _coverage_nextest_retry_selection(root, target, words, environment)
+    config = _root_coverage_commands().nextest_user_config(root)
     if len(words) not in (18, 19) or Path(words[0]).name != "cargo" or words[1:3] != ["llvm-cov", "nextest"]:
         raise RuntimeError("root nextest collection requires the fixed Cargo llvm-cov caller")
     expected = ["cargo", "llvm-cov", "nextest", "--workspace", "--all-targets", "--all-features",
@@ -1301,12 +1308,59 @@ def _coverage_nextest_retry_selection(root: Path, target: Path, words: list[str]
     return "test", selected
 
 
+def _coverage_pair_source(root: Path, owner: str, environment: Mapping[str, str],
+                          commands: _RootCoverageCommands) -> None:
+    flags = environment.get("CARGO_ENCODED_RUSTFLAGS", "").split("\x1f")
+    prefix, suffix = "--remap-path-prefix=", "=/krr/coverage/katana-svg-engine"
+    remaps = [flag for flag in flags if flag.startswith("--remap-path-prefix")]
+    if (len(remaps) != 1 or not remaps[0].startswith(prefix) or not remaps[0].endswith(suffix)
+            or any(name in environment for name in ("RUSTFLAGS", "LLVM_PROFILE_FILE"))):
+        raise RuntimeError("paired coverage requires the fixed SVG source remap and LLVM pool")
+    source = Path(remaps[0][len(prefix):-len(suffix)])
+    if not source.is_absolute() or source.resolve() != source or not source.is_dir():
+        raise RuntimeError("paired coverage source must be a canonical directory")
+    if owner == "svg":
+        if source != root:
+            raise RuntimeError("paired SVG owner source differs from its checkout")
+        return
+    registry = Path(environment.get("CARGO_HOME", str(Path.home() / ".cargo"))) / "registry/src"
+    if not registry.is_absolute() or registry.resolve() != registry or not source.is_relative_to(registry):
+        raise RuntimeError("paired HTML only admits a physical Cargo registry source")
+    relative = source.relative_to(registry).parts
+    if len(relative) != 2 or re.fullmatch(r"katana-svg-engine-[0-9]+\.[0-9]+\.[0-9]+", relative[-1]) is None:
+        raise RuntimeError("paired HTML registry source differs from the SVG package")
+    _coverage_stamp(source / "Cargo.toml", regular=True)
+    if commands.owner_package_name(source) != "katana-svg-engine":
+        raise RuntimeError("paired HTML registry source differs from the SVG package")
+
+
+def _coverage_paired_nextest_selection(root: Path, target: Path, words: list[str],
+                                      environment: Mapping[str, str]) -> tuple[str, Path]:
+    commands = _root_coverage_commands()
+    owner = {"katana-svg-engine": "svg", "katana-render-html": "html"}.get(commands.owner_package_name(root))
+    if owner is None or not commands.standalone_owner_coverage(root):
+        raise RuntimeError("paired coverage requires a standalone SVG or HTML checkout")
+    tail = words[-1:] if words and words[-1].startswith("--test-threads=") else []
+    _validate_nextest_thread_tail(tail, "paired coverage test threads must be a positive trailing value")
+    threads = tail[0].partition("=")[2] if tail else ""
+    if words != ["cargo", *commands.paired_nextest_arguments(root, owner, threads)]:
+        raise RuntimeError("paired coverage differs from its fixed initial collection command")
+    selected = target / "llvm-cov-target"
+    _coverage_config_path(root, str(commands.nextest_user_config(root)))
+    _validate_coverage_environment(root, target, selected, environment, root / "Cargo.toml",
+                                   profile_pool_name="paired")
+    _coverage_pair_source(root, owner, environment, commands)
+    return "test", selected
+
+
 class _RootCoverageCommands(Protocol):
     ROOT_TEST_ONLY_SHA256: dict[str, str]
 
     def clean_arguments(self) -> list[str]: ...
     def nextest_arguments(self, repo: Path, threads: str, parent: str | None) -> list[str]: ...
+    def paired_nextest_arguments(self, repo: Path, owner: str, threads: str) -> list[str]: ...
     def nextest_user_config(self, repo: Path) -> Path: ...
+    def owner_package_name(self, repo: Path) -> str | None: ...
     def report_arguments(self, repo: Path) -> list[str]: ...
     def root_coverage_ignore_regex(self, repo: Path) -> str: ...
     def standalone_owner_coverage(self, repo: Path) -> bool: ...

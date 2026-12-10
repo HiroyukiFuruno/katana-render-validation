@@ -108,6 +108,7 @@ def _compiled_library(events: FileBinding, package: JsonObject, library: JsonObj
 def read_library_compilation(
     *, metadata: FileBinding, events: FileBinding, manifest: Path,
     package: str, version: str, target: str, output_root: Path, registry_dependency: bool,
+    explicit_target: bool = True,
 ) -> LibraryCompilation:
     """Read Cargo's selected production unit from an exact captured invocation."""
     if re.fullmatch(r"[a-zA-Z0-9_]+(?:-[a-zA-Z0-9_]+)+", target) is None:
@@ -139,7 +140,8 @@ def read_library_compilation(
     if not isinstance(filenames, list) or any(not isinstance(path, str) for path in filenames):
         raise CargoCoverageArtifactError("invalid Cargo artifact files")
     libraries = [Path(path) for path in filenames if Path(path).suffix == ".rlib"]
-    expected = output_root / target / "krr-coverage" / "deps"
+    cargo_root = output_root / target if explicit_target else output_root
+    expected = cargo_root / "krr-coverage" / "deps"
     if (len(libraries) != 1 or libraries[0].parent != expected or not libraries[0].is_file()
             or libraries[0].resolve(strict=True) != libraries[0]):
         raise CargoCoverageArtifactError("library was not built in the fixed target/profile output")

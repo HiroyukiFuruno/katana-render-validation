@@ -100,6 +100,20 @@ def nextest_arguments(repo: Path, threads: str, parent: str | None) -> list[str]
     return arguments
 
 
+def paired_nextest_arguments(repo: Path, owner: str, threads: str) -> list[str]:
+    """Use the root suite and capture Cargo's build machine output for the paired run."""
+    if owner not in {"svg", "html"}:
+        raise ValueError("paired coverage requires the SVG owner or HTML consumer")
+    arguments = nextest_arguments(repo, threads, None)
+    tail = arguments.pop() if threads else None
+    arguments.extend(["--cargo-message-format", "json"])
+    if owner == "html":
+        arguments.extend(["--dep-coverage", OWNER_PACKAGES["svg"]])
+    if tail is not None:
+        arguments.append(tail)
+    return arguments
+
+
 def report_arguments(repo: Path) -> list[str]:
     arguments = [
         "llvm-cov", "report", "--workspace", "--profile", "krr-coverage", "--locked", "--json",

@@ -36,6 +36,7 @@ class Collection:
     nextest_run_id: str
     target_directory: Path
     profiles: tuple[FileBinding, ...]
+    explicit_target: bool = True
 
 
 def _record(binding: FileBinding) -> str:
@@ -59,6 +60,8 @@ def verify_dependency_pair(
         raise ValueError("coverage pair output must be an empty canonical directory")
     if owner.nextest_run_id == dependency.nextest_run_id or owner.target_directory == dependency.target_directory:
         raise ValueError("coverage pair must come from distinct owner and consumer runs")
+    if owner.explicit_target != dependency.explicit_target:
+        raise ValueError("coverage pair must use the same Cargo target selection mode")
     if not owner.profiles or not dependency.profiles:
         raise ValueError("both coverage runs must have physical LLVM profiles")
 
@@ -71,11 +74,13 @@ def verify_dependency_pair(
         metadata=owner.cargo_metadata, events=owner.cargo_events,
         manifest=package.owner_root / "Cargo.toml", package=package.package, version=package.version,
         target=target, output_root=owner.target_directory, registry_dependency=False,
+        explicit_target=owner.explicit_target,
     )
     external = read_library_compilation(
         metadata=dependency.cargo_metadata, events=dependency.cargo_events,
         manifest=package.dependency_root / "Cargo.toml", package=package.package, version=package.version,
         target=target, output_root=dependency.target_directory, registry_dependency=True,
+        explicit_target=dependency.explicit_target,
     )
     require_same_library_compilation(native, external)
     owner_objects = _recorded_binaries(owner)
