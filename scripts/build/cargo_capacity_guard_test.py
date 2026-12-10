@@ -4801,6 +4801,55 @@ class CoverageDomainUnitTests(unittest.TestCase):
                         guard.coverage_selection(root, target, "root", candidate,
                                                  report_environment, collection=True)
 
+    def test_paired_nextest_admits_only_the_two_standalone_owner_commands(self) -> None:
+        with self.fixture(diagnostic=True) as (root, _, environment):
+            target = Path(environment["CARGO_TARGET_DIR"])
+            config = root / "scripts/release/nextest-local-user.toml"
+            config.parent.mkdir(parents=True, exist_ok=True)
+            config.write_text("[nextest]\n")
+            cargo_home = root / "cargo-home"
+            registry = cargo_home / "registry/src/fixture-index/katana-svg-engine-0.4.26"
+            registry.mkdir(parents=True)
+            (registry / "Cargo.toml").write_text('[package]\nname = "katana-svg-engine"\n')
+            environment["CARGO_HOME"] = str(cargo_home)
+            environment["LLVM_PROFILE_FILE_NAME"] = "krr-nextest-pair-223e4567-e89b-42d3-a456-426614174000-%4m.profraw"
+            commands = guard._root_coverage_commands()
+            with patch("cargo_capacity_guard._root_coverage_commands", return_value=commands), \
+                    patch.object(commands, "standalone_owner_coverage", return_value=True), \
+                    patch.object(commands, "nextest_user_config", return_value=config), \
+                    patch("cargo_capacity_guard.cargo_configuration_paths", return_value=[]), \
+                    patch("cargo_capacity_guard.validate_build_selection"):
+                for role, name, source in (("svg", "katana-svg-engine", root),
+                                           ("html", "katana-render-html", registry)):
+                    with self.subTest(role=role):
+                        (root / "Cargo.toml").write_text(f'[package]\nname = "{name}"\n')
+                        flags = f"-Dwarnings\x1f--remap-path-prefix={source}=/krr/coverage/katana-svg-engine"
+                        facts = {**environment, "CARGO_ENCODED_RUSTFLAGS": flags}
+                        argv = ["cargo", *commands.paired_nextest_arguments(root, role, "2")]
+                        self.assertEqual(guard.coverage_selection(root, target, "root", argv, facts,
+                                                                 collection=True),
+                                         ("test", target / "llvm-cov-target"))
+                        self.assertEqual("--dep-coverage" in argv, role == "html")
+                        omitted = [argument for argument in argv if argument != "--all-targets"]
+                        for invalid in (omitted, [*argv, "-E", "test(skip)"]):
+                            with self.assertRaisesRegex(RuntimeError, "fixed initial collection"):
+                                guard.coverage_selection(root, target, "root", invalid, facts, collection=True)
+                        with self.assertRaisesRegex(RuntimeError, "fixed SVG source remap"):
+                            guard.coverage_selection(root, target, "root", argv, {**facts, "RUSTFLAGS": ""},
+                                                     collection=True)
+                        with self.assertRaisesRegex(RuntimeError, "fixed process/profile LLVM pool"):
+                            invalid = {**facts, "LLVM_PROFILE_FILE_NAME": "krr-nextest-%4m.profraw"}
+                            guard.coverage_selection(root, target, "root", argv, invalid, collection=True)
+                (root / "Cargo.toml").write_text('[package]\nname = "katana-render-html"\n')
+                html = ["cargo", *commands.paired_nextest_arguments(root, "html", "")]
+                invalid = {**environment, "CARGO_ENCODED_RUSTFLAGS":
+                           f"--remap-path-prefix={root}=/krr/coverage/katana-svg-engine"}
+                with self.assertRaisesRegex(RuntimeError, "physical Cargo registry source"):
+                    guard.coverage_selection(root, target, "root", html, invalid, collection=True)
+                (root / "Cargo.toml").write_text('[package]\nname = "katana-render-mermaid"\n')
+                with self.assertRaisesRegex(RuntimeError, "standalone SVG or HTML"):
+                    guard.coverage_selection(root, target, "root", html, invalid, collection=True)
+
     def test_root_test_only_scope_keeps_adjacent_validators_measured(self) -> None:
         with self.fixture("root", "test", collection=True) as (root, _, _):
             commands = guard._root_coverage_commands()

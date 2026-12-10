@@ -179,6 +179,23 @@ def coverage_cache_key(root: Path, context_value: object) -> JsonObject:
     return {"schema": COVERAGE_CACHE_KEY_SCHEMA, "key": _sha256(encoded)}
 
 
+def _summary_line_counts(summary: object, label: str) -> tuple[int, int]:
+    lines = _object(_object(summary, f"{label} totals").get("lines"), f"{label} lines")
+    if set(lines) != {"count", "covered", "percent"}:
+        raise CoverageResultError(f"{label} line summary fields differ from llvm-cov schema")
+    count = lines["count"]
+    covered = lines["covered"]
+    percent = lines["percent"]
+    if (type(count) is not int or count < 0 or type(covered) is not int
+            or covered < 0 or covered > count or isinstance(percent, bool)
+            or not isinstance(percent, (int, float)) or not math.isfinite(percent)):
+        raise CoverageResultError(f"{label} line summary contains invalid values")
+    expected_percent = 100.0 if count == covered and count > 0 else 0.0 if count == 0 else covered * 100.0 / count
+    if not math.isclose(float(percent), expected_percent, rel_tol=0.0, abs_tol=0.005):
+        raise CoverageResultError(f"{label} line percentage disagrees with its counts")
+    return count, covered
+
+
 def _collected_line_totals(report: object, domain: str) -> JsonObject:
     root = _object(report, f"{domain} llvm-cov report")
     version = root.get("version")
@@ -193,20 +210,7 @@ def _collected_line_totals(report: object, domain: str) -> JsonObject:
     total_covered = 0
     for index, raw_item in enumerate(data):
         item = _object(raw_item, f"{domain} data[{index}]")
-        totals = _object(item.get("totals"), f"{domain} data[{index}] totals")
-        lines = _object(totals.get("lines"), f"{domain} data[{index}] lines")
-        if set(lines) != {"count", "covered", "percent"}:
-            raise CoverageResultError(f"{domain} line summary fields differ from llvm-cov schema")
-        count = lines["count"]
-        covered = lines["covered"]
-        percent = lines["percent"]
-        if (type(count) is not int or count < 0 or type(covered) is not int
-                or covered < 0 or covered > count or isinstance(percent, bool)
-                or not isinstance(percent, (int, float)) or not math.isfinite(percent)):
-            raise CoverageResultError(f"{domain} line summary contains invalid values")
-        expected_percent = 100.0 if count == covered and count > 0 else 0.0 if count == 0 else covered * 100.0 / count
-        if not math.isclose(float(percent), expected_percent, rel_tol=0.0, abs_tol=0.005):
-            raise CoverageResultError(f"{domain} line percentage disagrees with its counts")
+        count, covered = _summary_line_counts(item.get("totals"), domain)
         total_count += count
         total_covered += covered
     if total_count <= 0:
