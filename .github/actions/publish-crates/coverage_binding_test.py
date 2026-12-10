@@ -62,6 +62,22 @@ class CoverageBindingTest(unittest.TestCase):
             },
         }
 
+    def _v2_receipt_payload(self, lock_sha: str) -> dict[str, object]:
+        payload = self._receipt_payload(lock_sha)
+        pair = dict(payload["pair"])
+        pair.pop("ownerRunId")
+        pair.pop("dependencyRunId")
+        pair.update({
+            "schema": "krr-native-shared-dependency-coverage-v2",
+            "runId": "11111111-1111-1111-1111-111111111111",
+            "suiteCounts": {"katana-svg-engine": 12, "katana-render-html": 84},
+            "sharedLockSha256": "e" * 64,
+            "dependencyGraphSha256": "f" * 64,
+        })
+        payload["schema"] = "krr-svg-html-candidate-coverage-v2"
+        payload["pair"] = pair
+        return payload
+
     def test_binds_svg_bridge_and_html_predecessor_chain(self) -> None:
         lock = self._lock()
         lock_sha = hashlib.sha256(lock.read_bytes()).hexdigest()
@@ -82,6 +98,56 @@ class CoverageBindingTest(unittest.TestCase):
         )
         self.assertIsNone(html.own_package)
         self.assertEqual(len(html.prerequisites), 2)
+
+    def test_binds_v2_shared_run_for_all_owner_roles(self) -> None:
+        lock = self._lock()
+        lock_sha = hashlib.sha256(lock.read_bytes()).hexdigest()
+        self.receipt.write_text(json.dumps(self._v2_receipt_payload(lock_sha)), encoding="utf8")
+        svg = bind_candidate_coverage(
+            "HiroyukiFuruno/katana-svg-engine", SVG_SHA, self.root,
+            [{"name": "katana-svg-engine", "version": VERSION}], self.receipt,
+        )
+        self.assertEqual(svg.own_sha256, SVG_ARCHIVE)
+        bridge = bind_candidate_coverage(
+            "HiroyukiFuruno/katana-diagram-bridge", BRIDGE_SHA, self.root,
+            [{"name": "katana-diagram-bridge", "version": "0.1.0"}], self.receipt,
+        )
+        self.assertEqual(bridge.prerequisites, (("katana-svg-engine", VERSION, SVG_ARCHIVE),))
+        html = bind_candidate_coverage(
+            "HiroyukiFuruno/katana-render-html", HTML_SHA, self.root,
+            [{"name": "katana-render-html", "version": VERSION}], self.receipt,
+        )
+        self.assertEqual(len(html.prerequisites), 2)
+
+    def test_rejects_mixed_v1_and_v2_receipt_shapes(self) -> None:
+        lock = self._lock()
+        lock_sha = hashlib.sha256(lock.read_bytes()).hexdigest()
+        payload = self._v2_receipt_payload(lock_sha)
+        pair = dict(payload["pair"])
+        pair["ownerRunId"] = "11111111-1111-1111-1111-111111111111"
+        payload["pair"] = pair
+        self.receipt.write_text(json.dumps(payload), encoding="utf8")
+        with self.assertRaisesRegex(CoverageBindingError, "coverage pair schema differs"):
+            bind_candidate_coverage("HiroyukiFuruno/katana-svg-engine", SVG_SHA, self.root,
+                                    [{"name": "katana-svg-engine", "version": VERSION}], self.receipt)
+
+    def test_rejects_invalid_v2_suite_counts_and_shared_fields(self) -> None:
+        lock = self._lock()
+        lock_sha = hashlib.sha256(lock.read_bytes()).hexdigest()
+        for field, value, message in (
+            ("suiteCounts", {"katana-svg-engine": 0, "katana-render-html": 84}, "suite counts"),
+            ("sharedLockSha256", "not-a-sha", "shared Cargo.lock"),
+            ("dependencyGraphSha256", "not-a-sha", "dependency graph"),
+        ):
+            with self.subTest(field=field):
+                payload = self._v2_receipt_payload(lock_sha)
+                pair = dict(payload["pair"])
+                pair[field] = value
+                payload["pair"] = pair
+                self.receipt.write_text(json.dumps(payload), encoding="utf8")
+                with self.assertRaisesRegex(CoverageBindingError, message):
+                    bind_candidate_coverage("HiroyukiFuruno/katana-svg-engine", SVG_SHA, self.root,
+                                            [{"name": "katana-svg-engine", "version": VERSION}], self.receipt)
 
     def test_unrelated_owner_without_receipt_is_unbound(self) -> None:
         binding = bind_candidate_coverage("HiroyukiFuruno/katana-render-contract", "4" * 40,

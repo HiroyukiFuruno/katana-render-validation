@@ -136,4 +136,5 @@ jobs:
             ${{ runner.temp }}/krr-svg-html-candidate-coverage/svg-package-target/package/*.crate
             ${{ runner.temp }}/krr-svg-html-candidate-coverage/bridge-package-target/package/*.crate
             ${{ runner.temp }}/krr-svg-html-candidate-coverage/pair/result.json
+            ${{ runner.temp }}/krr-svg-html-candidate-coverage/pair/workspace/Cargo.lock
             ${{ runner.temp }}/krr-svg-html-candidate-coverage/pair/verification/*/llvm-cov-export.stdout
