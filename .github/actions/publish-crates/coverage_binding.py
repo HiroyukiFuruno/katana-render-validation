@@ -152,6 +152,8 @@ def _receipt(path: Path) -> dict[str, Any]:
     else:
         required = common | {"runId", "suiteCounts", "sharedLockSha256", "dependencyGraphSha256"}
         pair_schema = f"krr-native-shared-dependency-coverage-{schema.rsplit('-', 1)[-1]}"
+        if schema == "krr-svg-html-candidate-coverage-v3":
+            required |= {"bridgeCommit", "bridgeArchiveSha256", "bridgeSourceSha256"}
     if set(pair) != required or pair.get("schema") != pair_schema:
         raise CoverageBindingError("coverage pair schema differs")
     if pair.get("package") != SVG_PACKAGE:
@@ -173,6 +175,10 @@ def _receipt(path: Path) -> dict[str, Any]:
         expected_suites = {SVG_PACKAGE, "katana-render-html"}
         if schema == "krr-svg-html-candidate-coverage-v3":
             expected_suites.add(BRIDGE_PACKAGE)
+            if (pair["bridgeCommit"] != commits["bridge"]
+                    or pair["bridgeArchiveSha256"] != root["bridgeArchiveSha256"]):
+                raise CoverageBindingError("coverage pair Bridge predecessor differs")
+            _sha(pair["bridgeSourceSha256"], "coverage Bridge source checksum", SHA256)
         if set(suite_counts) != expected_suites or any(
             type(value) is not int or value <= 0 for value in suite_counts.values()
         ):

@@ -173,7 +173,9 @@ def _verify_cargo_source(metadata: Path, repo: Path, owner: str, source: Path) -
         raise DependencyCollectionError("Cargo selected a different SVG source than the remap")
 
 
-def _verify_shared_workspace_metadata(metadata: Path, repo: Path, svg_source: Path) -> None:
+def _verify_shared_workspace_metadata(
+    metadata: Path, repo: Path, svg_source: Path, *, include_bridge: bool = False,
+) -> None:
     parsed = json.loads(metadata.read_bytes())
     if not isinstance(parsed, dict) or parsed.get("workspace_root") != str(repo):
         raise DependencyCollectionError("shared Cargo metadata is outside the admitted workspace")
@@ -188,9 +190,13 @@ def _verify_shared_workspace_metadata(metadata: Path, repo: Path, svg_source: Pa
         (OWNER_PACKAGES["svg"], str(svg_source / "Cargo.toml")),
         (OWNER_PACKAGES["html"], str(repo / "html" / "Cargo.toml")),
     }
+    if include_bridge:
+        expected.add((OWNER_PACKAGES["bridge"], str(repo / "bridge" / "Cargo.toml")))
     actual = {(row.get("name"), row.get("manifest_path")) for row in rows}
-    if len(members) != 2 or len(member_ids) != 2 or len(rows) != 2 or actual != expected:
-        raise DependencyCollectionError("shared workspace members are not exactly SVG and HTML")
+    expected_count = 3 if include_bridge else 2
+    if (len(members) != expected_count or len(member_ids) != expected_count
+            or len(rows) != expected_count or actual != expected):
+        raise DependencyCollectionError("shared workspace members do not match the admitted owner set")
 
 
 def collect_dependency_coverage(
@@ -274,11 +280,14 @@ def collect_shared_coverage(
     svg_source: Path,
     *,
     threads: str | None = None,
+    include_bridge: bool = False,
 ) -> Collection:
     """Collect one normal Nextest run from the admitted two-member workspace."""
     repo = _canonical_directory(repo, "shared coverage repository")
     svg_source = _canonical_directory(svg_source, "shared SVG source")
     _canonical_directory(repo / "html", "shared HTML member")
+    if include_bridge:
+        _canonical_directory(repo / "bridge", "shared Bridge member")
     package = root_coverage._installed_validation(repo)
     if package is None:
         raise DependencyCollectionError("shared coverage requires the installed validation package")
@@ -298,7 +307,7 @@ def collect_shared_coverage(
         target_cfg = _record_target_cfg(attempt, repo, host, environment, "rustc-target-cfg")
         metadata_command = paired_metadata_arguments(cargo, host)
         metadata_path = _run(attempt, "metadata-before", metadata_command, repo, environment)
-        _verify_shared_workspace_metadata(metadata_path, repo, svg_source)
+        _verify_shared_workspace_metadata(metadata_path, repo, svg_source, include_bridge=include_bridge)
         metadata = _binding(metadata_path, "Cargo metadata")
 
         environment["LLVM_PROFILE_FILE_NAME"] = f"{PROFILE_PREFIX}{attempt.name}-%4m.profraw"
@@ -351,14 +360,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--owner", choices=("svg", "html", "shared"), required=True)
     parser.add_argument("--html-source-root", type=Path)
     parser.add_argument("--shared-svg-source", type=Path)
+    parser.add_argument("--include-bridge", action="store_true")
     parser.add_argument("--receipt-file", type=Path)
     args = parser.parse_args(argv)
     try:
         if args.owner == "shared":
             if args.shared_svg_source is None:
                 raise DependencyCollectionError("shared coverage requires --shared-svg-source")
-            collection = collect_shared_coverage(args.repo, args.shared_svg_source)
+            collection = collect_shared_coverage(
+                args.repo, args.shared_svg_source, include_bridge=args.include_bridge,
+            )
         else:
+            if args.include_bridge:
+                raise DependencyCollectionError("--include-bridge requires --owner shared")
             collection = collect_dependency_coverage(
                 args.repo, args.owner, html_source_root=args.html_source_root,
             )

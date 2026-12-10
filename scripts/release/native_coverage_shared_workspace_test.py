@@ -13,7 +13,7 @@ class SharedWorkspaceTests(unittest.TestCase):
         checkout = root / name
         checkout.mkdir()
         (checkout / "src").mkdir()
-        package = "katana-svg-engine" if name == "svg" else "katana-render-html"
+        package = {"svg": "katana-svg-engine", "html": "katana-render-html", "bridge": "katana-diagram-bridge"}.get(name, "katana-render-html")
         profile_extra = '\n[profile.release]\ndebug = 1\n' if extra_profile else ""
         dev_debug = "debug = 1\n" if name == "html" else ""
         manifest = (
@@ -111,6 +111,27 @@ class SharedWorkspaceTests(unittest.TestCase):
             self._git(link_root, "commit", "-qm", "symlink")
             with self.assertRaisesRegex(shared.SharedWorkspaceError, "symlinks"):
                 shared.prepare_shared_workspace(root / "output-3", link_root, html)
+
+    def test_three_member_workspace_preserves_bridge_snapshot_and_svg_only_patch(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            svg = self._checkout(root, "svg")
+            html = self._checkout(root, "html")
+            bridge = self._checkout(root, "bridge")
+            output = root / "output"
+
+            svg_out, html_out, bridge_out = shared.prepare_shared_workspace(
+                output, svg, html, bridge=bridge
+            )
+
+            self.assertEqual((svg_out, html_out, bridge_out),
+                             (output / "svg", output / "html", output / "bridge"))
+            root_manifest = (output / "Cargo.toml").read_text()
+            self.assertIn('members = ["svg", "html", "bridge"]', root_manifest)
+            self.assertIn('katana-svg-engine = { path = "svg" }', root_manifest)
+            self.assertNotIn("katana-diagram-bridge = { path", root_manifest)
+            self.assertEqual((bridge_out / "src/lib.rs").read_bytes(), (bridge / "src/lib.rs").read_bytes())
+            shared.verify_shared_workspace(output, svg, html, bridge=bridge)
 
 
 if __name__ == "__main__":

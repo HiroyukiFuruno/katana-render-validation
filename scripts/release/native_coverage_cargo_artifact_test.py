@@ -84,6 +84,33 @@ class CargoCoverageArtifactTest(unittest.TestCase):
         with self.assertRaisesRegex(CargoCoverageArtifactError, "fixed target/profile"):
             self.read()
 
+    def test_identity_selection_admits_same_name_and_version_from_distinct_sources(self) -> None:
+        local_root = self.root / "local"
+        local_manifest = local_root / "Cargo.toml"
+        local_manifest.parent.mkdir()
+        local_manifest.write_text("[package]\n")
+        local_library = {"name": "katana_svg_engine", "kind": ["lib"],
+                         "src_path": str(local_root / "src/lib.rs")}
+        local_id = "path+file:///owner#katana-svg-engine@0.4.26"
+        local_row = {**self.package_row, "id": local_id, "source": None,
+                     "manifest_path": str(local_manifest), "targets": [local_library]}
+        local_artifact = {**self.artifact, "package_id": local_id,
+                          "manifest_path": str(local_manifest), "target": local_library}
+        metadata = self.binding(
+            "metadata-duplicate.json",
+            json.dumps({"packages": [self.package_row, local_row]}).encode(),
+        )
+        events = self.binding(
+            "events-duplicate.jsonl",
+            "\n".join(json.dumps(row) for row in [self.artifact, local_artifact, self.terminal]).encode(),
+        )
+        result = read_library_compilation(
+            metadata=metadata, events=events, manifest=local_manifest,
+            package=self.package, version=self.version, target=self.target,
+            output_root=self.root, registry_dependency=False, select_by_identity=True,
+        )
+        self.assertEqual(result.features, ("default", "test-support"))
+
     def _resolved_fixture(self, directory: Path, *, registry: bool = False,
                           dependency_features: list[str] | None = None,
                           artifact_dependency_features: list[str] | None = None,

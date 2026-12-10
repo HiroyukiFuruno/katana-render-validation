@@ -108,8 +108,25 @@ class DependencyCollectorTest(unittest.TestCase):
                 "workspace_root": str(root), "workspace_members": ["path+svg", "path+html"],
                 "packages": expected,
             }))
-            with self.assertRaisesRegex(DependencyCollectionError, "exactly SVG and HTML"):
+            with self.assertRaisesRegex(DependencyCollectionError, "do not match the admitted owner set"):
                 _verify_shared_workspace_metadata(metadata, root, svg)
+
+    def test_shared_metadata_accepts_the_optional_local_bridge_member(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            svg = root / "svg"
+            bridge = root / "bridge"
+            metadata = root / "metadata.json"
+            expected = [
+                {"id": "path+svg", "name": "katana-svg-engine", "manifest_path": str(svg / "Cargo.toml")},
+                {"id": "path+html", "name": "katana-render-html", "manifest_path": str(root / "html/Cargo.toml")},
+                {"id": "path+bridge", "name": "katana-diagram-bridge", "manifest_path": str(bridge / "Cargo.toml")},
+            ]
+            metadata.write_text(json.dumps({
+                "workspace_root": str(root), "workspace_members": [row["id"] for row in expected],
+                "packages": expected,
+            }))
+            _verify_shared_workspace_metadata(metadata, root, svg, include_bridge=True)
 
 
 if __name__ == "__main__":

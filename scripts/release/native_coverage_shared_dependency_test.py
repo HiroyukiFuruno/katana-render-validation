@@ -5,6 +5,7 @@ import io
 import json
 import tempfile
 import unittest
+from typing import cast
 import zipfile
 from pathlib import Path
 
@@ -86,8 +87,10 @@ def nextest_archive(root: Path, target: Path, run_id: str, binaries: list[tuple[
 
 
 def metadata_for(workspace: Path, svg_manifest: Path, html_manifest: Path, svg_id: str, html_id: str,
-                 bridge_id: str, bridge_source: str, svg_binary: Path, html_binary: Path) -> dict[str, object]:
-    return {
+                 bridge_id: str, bridge_source: str, svg_binary: Path, html_binary: Path,
+                 *, local_bridge_manifest: Path | None = None, local_bridge_id: str | None = None,
+                 bridge_binary: Path | None = None) -> dict[str, object]:
+    document: dict[str, object] = {
         "workspace_root": str(workspace),
         "packages": [
             {"id": svg_id, "name": OWNER_PACKAGES["svg"], "version": "0.4.26", "source": None,
@@ -114,6 +117,21 @@ def metadata_for(workspace: Path, svg_manifest: Path, html_manifest: Path, svg_i
         },
         "target": {"svg": str(svg_binary), "html": str(html_binary)},
     }
+    if local_bridge_manifest is not None or local_bridge_id is not None or bridge_binary is not None:
+        if local_bridge_manifest is None or local_bridge_id is None or bridge_binary is None:
+            raise AssertionError("local Bridge fixture is incomplete")
+        cast(list[dict[str, object]], document["packages"]).append(
+            {"id": local_bridge_id, "name": OWNER_PACKAGES["bridge"], "version": "0.1.0", "source": None,
+             "manifest_path": str(local_bridge_manifest)},
+        )
+        cast(dict[str, object], document["resolve"])["nodes"].append(
+            {"id": local_bridge_id, "deps": [
+                {"name": "katana-svg-engine", "pkg": svg_id,
+                 "dep_kinds": [{"kind": None, "target": None}]},
+            ]},
+        )
+        cast(dict[str, object], document["target"])["bridge"] = str(bridge_binary)
+    return document
 
 
 class SharedLockTests(unittest.TestCase):
@@ -154,13 +172,33 @@ class SharedLockTests(unittest.TestCase):
                 verify_shared_lock(shared(owners + [{**registry, "version": "9.9.9"}]), svg_lock, html_lock)
             with self.assertRaisesRegex(ValueError, "unbound version or checksum"):
                 verify_shared_lock(shared(owners + [{**registry, "checksum": "c" * 64}]), svg_lock, html_lock)
-            with self.assertRaisesRegex(ValueError, "exactly the two local owner packages"):
+            with self.assertRaisesRegex(ValueError, "exactly the admitted local owner packages"):
                 verify_shared_lock(shared(owners + [{"name": "rogue-owner", "version": "1.0.0",
                                                      "source": None, "checksum": None}]), svg_lock, html_lock)
 
+    def test_accepts_the_optional_bridge_owner_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            registry = {"name": "serde", "version": "1.0.0", "source": CRATES_IO,
+                        "checksum": "a" * 64}
+            svg_lock = lock_file(root / "svg" / "Cargo.lock", [registry])
+            html_lock = lock_file(root / "html" / "Cargo.lock", [registry])
+            bridge_lock = lock_file(root / "bridge" / "Cargo.lock", [registry])
+            shared = lock_file(root / "Cargo.lock", [
+                {"name": OWNER_PACKAGES["svg"], "version": "0.4.26", "source": None, "checksum": None},
+                {"name": OWNER_PACKAGES["html"], "version": "0.4.26", "source": None, "checksum": None},
+                {"name": OWNER_PACKAGES["bridge"], "version": "0.1.0", "source": None, "checksum": None},
+                registry,
+            ])
+            self.assertEqual(
+                verify_shared_lock(shared, svg_lock, html_lock, bridge_lock),
+                hashlib.sha256(shared.read_bytes()).hexdigest(),
+            )
+
 
 class SuiteBinaryTests(unittest.TestCase):
-    def fixture(self, *, recorded_mode: str = "both", duplicate_events: bool = False
+    def fixture(self, *, recorded_mode: str = "both", duplicate_events: bool = False,
+                include_bridge: bool = False
                 ) -> tuple[Collection, Path, dict[str, object]]:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -170,6 +208,9 @@ class SuiteBinaryTests(unittest.TestCase):
         html_manifest = workspace / "html" / "Cargo.toml"
         svg_manifest.parent.mkdir(parents=True)
         html_manifest.parent.mkdir(parents=True)
+        bridge_manifest = workspace / "bridge" / "Cargo.toml"
+        if include_bridge:
+            bridge_manifest.parent.mkdir(parents=True)
         svg_manifest.write_text("[package]\nname='katana-svg-engine'\n", encoding="utf-8")
         html_manifest.write_text("[package]\nname='katana-render-html'\n", encoding="utf-8")
         (workspace / "registry").mkdir()
@@ -181,17 +222,27 @@ class SuiteBinaryTests(unittest.TestCase):
         html_binary.write_bytes(b"html test binary")
         svg_binary.chmod(0o755)
         html_binary.chmod(0o755)
+        bridge_binary = target / "bridge-tests"
+        if include_bridge:
+            bridge_binary.write_bytes(b"bridge test binary")
+            bridge_binary.chmod(0o755)
         external_binary = target / "external-tests"
         external_binary.write_bytes(b"external test binary")
         external_binary.chmod(0o755)
         svg_id = "path+file:///workspace/svg#katana-svg-engine@0.4.26"
         html_id = "path+file:///workspace/html#katana-render-html@0.4.26"
         bridge_id = "registry+https://github.com/rust-lang/crates.io-index#katana-diagram-bridge@0.1.0"
+        local_bridge_id = "path+file:///workspace/bridge#katana-diagram-bridge@0.1.0"
         metadata = metadata_for(workspace, svg_manifest, html_manifest, svg_id, html_id, bridge_id,
-                                CRATES_IO, svg_binary, html_binary)
+                                CRATES_IO, svg_binary, html_binary,
+                                local_bridge_manifest=bridge_manifest if include_bridge else None,
+                                local_bridge_id=local_bridge_id if include_bridge else None,
+                                bridge_binary=bridge_binary if include_bridge else None)
         metadata_path = root / "cargo-metadata.json"
         metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
         default_events = [(svg_id, str(svg_binary)), (html_id, str(html_binary))]
+        if include_bridge:
+            default_events.append((local_bridge_id, str(bridge_binary)))
         if duplicate_events:
             default_events.append((html_id, str(svg_binary)))
         event_path = root / "cargo-events.jsonl"
@@ -204,6 +255,8 @@ class SuiteBinaryTests(unittest.TestCase):
             "svg-only": [("svg-suite", svg_binary)],
             "external": [("svg-suite", svg_binary), ("html-suite", external_binary)],
         }[recorded_mode]
+        if include_bridge and recorded_mode == "both":
+            recorded.append(("bridge-suite", bridge_binary))
         archive = nextest_archive(root, workspace / "target", run_id, recorded)
         collection = Collection(
             cargo_metadata=binding(metadata_path), cargo_events=binding(event_path),
@@ -232,6 +285,16 @@ class SuiteBinaryTests(unittest.TestCase):
         self.assertEqual(counts, {OWNER_PACKAGES["svg"]: 1, OWNER_PACKAGES["html"]: 1})
         self.assertEqual(len(bins[OWNER_PACKAGES["svg"]]), 1)
         self.assertEqual(len(bins[OWNER_PACKAGES["html"]]), 1)
+
+    def test_binds_three_owner_suites_and_local_bridge_graph(self) -> None:
+        collection, workspace, _ = self.fixture(include_bridge=True)
+        bins, counts = _suite_binaries(collection, workspace, include_bridge=True)
+        self.assertEqual(set(bins), {
+            OWNER_PACKAGES["svg"], OWNER_PACKAGES["html"], OWNER_PACKAGES["bridge"],
+        })
+        self.assertEqual(counts, {
+            OWNER_PACKAGES["svg"]: 1, OWNER_PACKAGES["html"]: 1, OWNER_PACKAGES["bridge"]: 1,
+        })
 
     def test_rejects_missing_owner_suite(self) -> None:
         collection, workspace, _ = self.fixture(recorded_mode="svg-only")

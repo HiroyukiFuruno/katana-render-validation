@@ -17,7 +17,7 @@ class SharedWorkspaceError(ValueError):
 
 
 _OWNER_NAMES = ("svg", "html")
-_EXPECTED_PACKAGES = {"svg": "katana-svg-engine", "html": "katana-render-html"}
+_EXPECTED_PACKAGES = {"svg": "katana-svg-engine", "html": "katana-render-html", "bridge": "katana-diagram-bridge"}
 _ALLOWED_UNTRACKED_ROOTS = (".moon", "node_modules")
 _PROFILE_PACKAGE_SETTINGS = ("harfrust", "read-fonts", "font-types")
 
@@ -142,6 +142,16 @@ def _profile_document(manifests: dict[str, tuple[Path, bytes]]) -> bytes:
         raise SharedWorkspaceError("owner dev profiles differ beyond the allowed debug setting")
     if svg_profile["krr-coverage"] != html_profile["krr-coverage"]:
         raise SharedWorkspaceError("owner coverage profiles differ")
+    bridge_profile = profiles.get("bridge")
+    if bridge_profile is not None:
+        if not isinstance(bridge_profile, dict) or set(bridge_profile) != {"dev", "krr-coverage"}:
+            raise SharedWorkspaceError("bridge has an unexpected profile")
+        bridge_dev = dict(bridge_profile["dev"])
+        bridge_packages = bridge_dev.pop("package", None)
+        if bridge_dev != {} or bridge_packages != svg_packages:
+            raise SharedWorkspaceError("bridge dev profile differs from the owner profile")
+        if bridge_profile["krr-coverage"] != svg_profile["krr-coverage"]:
+            raise SharedWorkspaceError("bridge coverage profile differs")
     coverage = svg_profile["krr-coverage"]
     if not isinstance(coverage, dict) or coverage != {"inherits": "dev", "debug": 0, "incremental": False}:
         raise SharedWorkspaceError("coverage profile is not the admitted profile")
@@ -155,7 +165,8 @@ def _profile_document(manifests: dict[str, tuple[Path, bytes]]) -> bytes:
             return json.dumps(value, ensure_ascii=True)
         raise SharedWorkspaceError("profile value is not a deterministic scalar")
 
-    lines = ["[workspace]", 'members = ["svg", "html"]', 'resolver = "2"', "", "[profile.dev]"]
+    members = ["svg", "html"] + (["bridge"] if "bridge" in manifests else [])
+    lines = ["[workspace]", f"members = [{', '.join(json.dumps(member) for member in members)}]", 'resolver = "2"', "", "[profile.dev]"]
     lines.append("debug = 1")
     for package_name in _PROFILE_PACKAGE_SETTINGS:
         settings = svg_packages.get(package_name)
@@ -236,16 +247,18 @@ def _verify_member(snapshot: dict[str, tuple[int, bytes]], source_manifest: byte
             raise SharedWorkspaceError(f"generated workspace bytes differ: {relative}")
 
 
-def prepare_shared_workspace(output: Path, svg: Path, html: Path) -> tuple[Path, Path]:
+def prepare_shared_workspace(output: Path, svg: Path, html: Path, *, bridge: Path | None = None) -> tuple[Path, ...]:
     """Copy two clean owner checkouts into a deterministic validation workspace."""
     output = _canonical_new_output(output)
     roots = {"svg": _canonical_directory(svg, "svg"), "html": _canonical_directory(html, "html")}
+    if bridge is not None:
+        roots["bridge"] = _canonical_directory(bridge, "bridge")
     snapshots = {name: _snapshot(root) for name, root in roots.items()}
-    manifests = {name: (roots[name] / "Cargo.toml", snapshots[name]["Cargo.toml"][1]) for name in _OWNER_NAMES}
+    manifests = {name: (roots[name] / "Cargo.toml", snapshots[name]["Cargo.toml"][1]) for name in roots}
     root_manifest = _profile_document(manifests)
     output.mkdir(mode=0o700)
     try:
-        for name in _OWNER_NAMES:
+        for name in roots:
             destination = output / name
             destination.mkdir()
             _copy_snapshot(snapshots[name], destination)
@@ -257,20 +270,23 @@ def prepare_shared_workspace(output: Path, svg: Path, html: Path) -> tuple[Path,
     except (OSError, SharedWorkspaceError):
         shutil.rmtree(output, ignore_errors=True)
         raise
-    return output / "svg", output / "html"
+    result = (output / "svg", output / "html")
+    return result + ((output / "bridge",) if bridge is not None else ())
 
 
-def verify_shared_workspace(output: Path, svg: Path, html: Path) -> None:
+def verify_shared_workspace(output: Path, svg: Path, html: Path, *, bridge: Path | None = None) -> None:
     """Fail closed if a prepared workspace no longer matches its owner checkouts."""
     output = _canonical_directory(output, "output")
     roots = {"svg": _canonical_directory(svg, "svg"), "html": _canonical_directory(html, "html")}
+    if bridge is not None:
+        roots["bridge"] = _canonical_directory(bridge, "bridge")
     snapshots = {name: _snapshot(root) for name, root in roots.items()}
-    manifests = {name: (roots[name] / "Cargo.toml", snapshots[name]["Cargo.toml"][1]) for name in _OWNER_NAMES}
+    manifests = {name: (roots[name] / "Cargo.toml", snapshots[name]["Cargo.toml"][1]) for name in roots}
     expected_root = _profile_document(manifests)
     root_manifest = output / "Cargo.toml"
     if root_manifest.resolve(strict=True) != root_manifest or root_manifest.read_bytes() != expected_root:
         raise SharedWorkspaceError("generated root Cargo.toml differs")
-    for name in _OWNER_NAMES:
+    for name in roots:
         member = output / name
         if member.resolve(strict=True) != member or not member.is_dir():
             raise SharedWorkspaceError("generated owner directory is missing")
