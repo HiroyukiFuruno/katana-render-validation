@@ -17,7 +17,7 @@ from native_coverage_dependency_llvm import FileBinding, _bound_file
 from native_coverage_dependency_pair import Collection, PackageInputs, verify_dependency_pair
 from native_coverage_dependency_source import CRATES_IO_SOURCE, HEX40, VERSION, verify_dependency_source
 from native_coverage_result import JsonObject
-from native_nextest_coverage_commands import OWNER_PACKAGES, REPORT_DIRECTORY
+from native_nextest_coverage_commands import OWNER_PACKAGES, REPORT_DIRECTORY, paired_metadata_arguments
 from native_nextest_dependency_collect import _binding, _canonical_directory, _cargo_command, _run
 
 SVG_PACKAGE = OWNER_PACKAGES["svg"]
@@ -168,7 +168,7 @@ def run_pair(*, svg_repo: Path, html_repo: Path, output: Path, svg_archive: Path
     suffix = ".exe" if os.name == "nt" else ""
     profdata = _binding(llvm_bin / f"llvm-profdata{suffix}", "Rust llvm-profdata")
     cov = _binding(llvm_bin / f"llvm-cov{suffix}", "Rust llvm-cov")
-    argv = [*_cargo_command(), "metadata", "--format-version", "1", "--locked", "--filter-platform", host]
+    argv = paired_metadata_arguments(_cargo_command(), host)
     metadata = _run(output, "html-locked-metadata", argv, html_repo, environment)
     source = _registry_source(metadata, html_repo, version)
     if svg_archive is None:

@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 from native_coverage_dependency_source import CRATES_IO_SOURCE
+from native_nextest_coverage_commands import paired_metadata_arguments, paired_nextest_arguments
 from native_nextest_dependency_collect import DependencyCollectionError, _remap_flags, _verify_cargo_source
 
 
@@ -36,6 +37,16 @@ class DependencyCollectorTest(unittest.TestCase):
             metadata.write_text(json.dumps(record))
             with self.assertRaisesRegex(DependencyCollectionError, "different SVG source"):
                 _verify_cargo_source(metadata, root, "html", source)
+
+    def test_metadata_and_nextest_share_all_features_resolution(self) -> None:
+        cargo = ["cargo"]
+        metadata = paired_metadata_arguments(cargo, "x86_64-unknown-linux-gnu")
+        nextest = paired_nextest_arguments(Path("/repo"), "html", "1")
+        self.assertIn("--all-features", metadata)
+        self.assertIn("--all-features", nextest)
+        self.assertEqual(metadata[:4], ["cargo", "metadata", "--format-version", "1"])
+        with self.assertRaisesRegex(ValueError, "requires Cargo"):
+            paired_metadata_arguments(cargo, "")
 
 
 if __name__ == "__main__":

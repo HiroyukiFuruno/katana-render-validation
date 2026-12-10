@@ -82,10 +82,13 @@ def nextest_user_config(repo: Path) -> Path:
     return repo / "scripts/release/nextest-local-user.toml"
 
 
+CARGO_ALL_FEATURES_LOCKED = ("--all-features", "--locked")
+
+
 def nextest_arguments(repo: Path, threads: str, parent: str | None) -> list[str]:
     arguments = [
-        "llvm-cov", "nextest", "--workspace", "--all-targets", "--all-features",
-        "--locked", "--cargo-profile", "krr-coverage", "--no-report",
+        "llvm-cov", "nextest", "--workspace", "--all-targets", *CARGO_ALL_FEATURES_LOCKED,
+        "--cargo-profile", "krr-coverage", "--no-report",
         "--no-fail-fast", "--retries", "0", "--user-config-file",
         str(nextest_user_config(repo)),
     ]
@@ -112,6 +115,14 @@ def paired_nextest_arguments(repo: Path, owner: str, threads: str) -> list[str]:
     if tail is not None:
         arguments.append(tail)
     return arguments
+
+
+def paired_metadata_arguments(cargo: list[str], host: str) -> list[str]:
+    """Use the same all-features Cargo resolution as paired Nextest coverage."""
+    if not cargo or not host:
+        raise ValueError("paired metadata requires Cargo and a Rust host")
+    return [*cargo, "metadata", "--format-version", "1", *CARGO_ALL_FEATURES_LOCKED,
+            "--filter-platform", host]
 
 
 def report_arguments(repo: Path) -> list[str]:

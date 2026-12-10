@@ -20,7 +20,8 @@ from native_coverage_dependency_pair import Collection
 from native_coverage_dependency_source import CRATES_IO_SOURCE
 from native_coverage_nextest_recording import read_recording
 from native_nextest_coverage_commands import (
-    OWNER_PACKAGES, REPORT_DIRECTORY, nextest_user_config, owner_package_name, paired_nextest_arguments,
+    OWNER_PACKAGES, REPORT_DIRECTORY, nextest_user_config, owner_package_name,
+    paired_metadata_arguments, paired_nextest_arguments,
 )
 
 PROFILE_PREFIX = "krr-nextest-pair-"
@@ -162,7 +163,7 @@ def collect_dependency_coverage(
         attempt = root_coverage._attempt_directory(repo)
         cargo = _cargo_command()
         host, toolchain = _record_toolchain(attempt, repo, cargo, environment)
-        metadata_command = [*cargo, "metadata", "--format-version", "1", "--locked", "--filter-platform", host]
+        metadata_command = paired_metadata_arguments(cargo, host)
         metadata_path = _run(attempt, "metadata-before", metadata_command, repo, environment)
         _verify_cargo_source(metadata_path, repo, owner, source)
         metadata = _binding(metadata_path, "Cargo metadata")
