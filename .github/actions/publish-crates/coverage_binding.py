@@ -128,8 +128,12 @@ def _receipt(path: Path) -> dict[str, Any]:
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise CoverageBindingError("coverage receipt is unavailable or invalid") from error
     root = _object(value, "coverage receipt")
-    if root.get("schema") != "krr-svg-html-candidate-coverage-v1":
+    schema = root.get("schema")
+    if schema not in {"krr-svg-html-candidate-coverage-v1", "krr-svg-html-candidate-coverage-v2"}:
         raise CoverageBindingError("coverage receipt schema differs")
+    if set(root) != {"schema", "validationCommit", "ownerCommits", "bridgeArchiveSha256", "pair"}:
+        raise CoverageBindingError("coverage receipt shape differs")
+    _sha(root.get("validationCommit"), "validation commit", SHA1)
     commits = _object(root.get("ownerCommits"), "coverage owner commits")
     if set(commits) != {"svg", "bridge", "html"}:
         raise CoverageBindingError("coverage owner commit set differs")
@@ -137,10 +141,15 @@ def _receipt(path: Path) -> dict[str, Any]:
         _sha(commits[role], f"coverage owner commit {role}", SHA1)
     _sha(root.get("bridgeArchiveSha256"), "bridge archive checksum", SHA256)
     pair = _object(root.get("pair"), "coverage pair")
-    required = {"schema", "package", "version", "archiveSha256", "ownerCommit", "htmlCommit",
-                "lockSha256", "ownerRunId", "dependencyRunId", "sourceSha256",
-                "rustcFactsSha256", "compilation", "lines"}
-    if set(pair) != required or pair.get("schema") != "krr-native-dependency-coverage-pair-v1":
+    common = {"schema", "package", "version", "archiveSha256", "ownerCommit", "htmlCommit",
+              "lockSha256", "sourceSha256", "rustcFactsSha256", "compilation", "lines"}
+    if schema == "krr-svg-html-candidate-coverage-v1":
+        required = common | {"ownerRunId", "dependencyRunId"}
+        pair_schema = "krr-native-dependency-coverage-pair-v1"
+    else:
+        required = common | {"runId", "suiteCounts", "sharedLockSha256", "dependencyGraphSha256"}
+        pair_schema = "krr-native-shared-dependency-coverage-v2"
+    if set(pair) != required or pair.get("schema") != pair_schema:
         raise CoverageBindingError("coverage pair schema differs")
     if pair.get("package") != SVG_PACKAGE:
         raise CoverageBindingError("coverage pair package differs")
@@ -150,10 +159,20 @@ def _receipt(path: Path) -> dict[str, Any]:
     _sha(pair.get("ownerCommit"), "coverage pair owner commit", SHA1)
     _sha(pair.get("htmlCommit"), "coverage pair HTML commit", SHA1)
     _sha(pair.get("lockSha256"), "coverage pair lock checksum", SHA256)
-    owner_run = _uuid(pair.get("ownerRunId"), "coverage owner run ID")
-    dependency_run = _uuid(pair.get("dependencyRunId"), "coverage dependency run ID")
-    if owner_run == dependency_run:
-        raise CoverageBindingError("coverage owner and dependency runs must differ")
+    if schema == "krr-svg-html-candidate-coverage-v1":
+        owner_run = _uuid(pair.get("ownerRunId"), "coverage owner run ID")
+        dependency_run = _uuid(pair.get("dependencyRunId"), "coverage dependency run ID")
+        if owner_run == dependency_run:
+            raise CoverageBindingError("coverage owner and dependency runs must differ")
+    else:
+        _uuid(pair.get("runId"), "coverage run ID")
+        suite_counts = _object(pair.get("suiteCounts"), "coverage suite counts")
+        if set(suite_counts) != {SVG_PACKAGE, "katana-render-html"} or any(
+            type(value) is not int or value <= 0 for value in suite_counts.values()
+        ):
+            raise CoverageBindingError("coverage suite counts are invalid")
+        _sha(pair.get("sharedLockSha256"), "shared Cargo.lock checksum", SHA256)
+        _sha(pair.get("dependencyGraphSha256"), "dependency graph checksum", SHA256)
     _sha(pair.get("sourceSha256"), "coverage source checksum", SHA256)
     _sha(pair.get("rustcFactsSha256"), "coverage Rust facts checksum", SHA256)
     compilation = _object(pair.get("compilation"), "coverage compilation")

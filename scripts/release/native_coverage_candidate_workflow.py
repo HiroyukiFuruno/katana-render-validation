@@ -117,6 +117,7 @@ def run(
     script = Path(__file__).with_name("native_nextest_dependency_pair_gate.py")
     _run(output, "paired-coverage", [sys.executable, "-B", str(script), "--svg-repo", str(svg),
                                     "--html-repo", str(html), "--svg-archive", str(svg_crate),
+                                    "--shared-workspace",
                                     "--output", str(pair)], html, environment)
     paired = json.loads((pair / "result.json").read_bytes())
     if (paired.get("archiveSha256") != svg_sha or paired.get("lockSha256") != html_digest
@@ -124,7 +125,7 @@ def run(
         raise ValueError("paired coverage result differs from the prepared release candidates")
     if _clean_revision(output, "bridge-candidate-after", bridge, environment) != revisions["bridge"]:
         raise ValueError("bridge revision changed during candidate validation")
-    receipt = {"schema": "krr-svg-html-candidate-coverage-v1", "validationCommit": validation_commit,
+    receipt = {"schema": "krr-svg-html-candidate-coverage-v2", "validationCommit": validation_commit,
                "ownerCommits": revisions, "bridgeArchiveSha256": bridge_sha, "pair": paired}
     _write_receipt(output / "result.json", receipt)
     return receipt

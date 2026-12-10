@@ -117,6 +117,17 @@ def paired_nextest_arguments(repo: Path, owner: str, threads: str) -> list[str]:
     return arguments
 
 
+def shared_nextest_arguments(repo: Path, threads: str) -> list[str]:
+    """Run the verification workspace normally, without dependency coverage."""
+    arguments = nextest_arguments(repo, threads, None)
+    tail = arguments.pop() if threads else None
+    arguments.append("--cargo-message-format")
+    arguments.append("json")
+    if tail is not None:
+        arguments.append(tail)
+    return arguments
+
+
 def paired_metadata_arguments(cargo: list[str], host: str) -> list[str]:
     """Use the same all-features Cargo resolution as paired Nextest coverage."""
     if not cargo or not host:

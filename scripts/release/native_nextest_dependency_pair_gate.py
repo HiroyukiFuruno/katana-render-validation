@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import sys
 import tomllib
@@ -17,6 +18,8 @@ from native_coverage_dependency_llvm import FileBinding, _bound_file
 from native_coverage_dependency_pair import Collection, PackageInputs, verify_dependency_pair
 from native_coverage_dependency_source import CRATES_IO_SOURCE, HEX40, VERSION, verify_dependency_source
 from native_coverage_result import JsonObject
+from native_coverage_shared_dependency import verify_shared_dependency, verify_shared_lock
+from native_coverage_shared_workspace import prepare_shared_workspace, verify_shared_workspace
 from native_nextest_coverage_commands import OWNER_PACKAGES, REPORT_DIRECTORY, paired_metadata_arguments
 from native_nextest_dependency_collect import _binding, _canonical_directory, _cargo_command, _run
 
@@ -125,7 +128,8 @@ def _collect(output: Path, repo: Path, owner: str, environment: dict[str, str],
     command = [sys.executable, "-B", str(script), "--repo", str(repo), "--owner", owner,
                "--receipt-file", str(receipt)]
     if source is not None:
-        command.extend(("--html-source-root", str(source)))
+        source_option = "--shared-svg-source" if owner == "shared" else "--html-source-root"
+        command.extend((source_option, str(source)))
     _run(output, f"collect-{owner}", command, repo, environment)
     row = json.loads(receipt.read_bytes())
     target = repo / "target/llvm-cov-target"
@@ -150,7 +154,38 @@ def _collect(output: Path, repo: Path, owner: str, environment: dict[str, str],
     )
 
 
-def run_pair(*, svg_repo: Path, html_repo: Path, output: Path, svg_archive: Path | None) -> JsonObject:
+def _prepare_collection_workspace(
+    workspace: Path, svg: Path, html: Path, host: str, output: Path, environment: dict[str, str],
+) -> tuple[Path, str]:
+    svg_source, _ = prepare_shared_workspace(workspace, svg, html)
+    capacity_reference = Path("scripts/build/capacity-reference.json")
+    policy = (html / capacity_reference).read_bytes()
+    if not policy or policy != (svg / capacity_reference).read_bytes():
+        raise ValueError("coverage owners have different capacity references")
+    (workspace / capacity_reference).parent.mkdir(parents=True)
+    with (workspace / capacity_reference).open("xb") as capacity:
+        capacity.write(policy)
+
+    # 元HTMLの固定lockを解決開始点にし、両所有repoのlockにない取得元・版・checksumを拒否する。
+    lock = workspace / "Cargo.lock"
+    with lock.open("xb") as dest:
+        dest.write((html / "Cargo.lock").read_bytes())
+    resolve = [*_cargo_command(), "metadata", "--offline", "--all-features", "--format-version", "1",
+               "--filter-platform", host]
+    _run(output, "resolve-shared-workspace", resolve, workspace, environment)
+    lock_sha256 = verify_shared_lock(lock, svg / "Cargo.lock", html / "Cargo.lock")
+    _run(output, "admit-shared-workspace-lock", [*resolve, "--locked"], workspace, environment)
+
+    validation = Path("node_modules/katana-render-validation")
+    installed = _canonical_directory(html / validation, "installed validation package")
+    (workspace / validation).parent.mkdir()
+    shutil.copytree(installed, workspace / validation, symlinks=True)
+    verify_shared_workspace(workspace, svg, html)
+    return svg_source, lock_sha256
+
+
+def run_pair(*, svg_repo: Path, html_repo: Path, output: Path, svg_archive: Path | None,
+             shared_workspace: bool = False) -> JsonObject:
     svg_repo = _canonical_directory(svg_repo, "SVG checkout")
     html_repo = _canonical_directory(html_repo, "HTML checkout")
     if svg_repo.is_relative_to(html_repo) or html_repo.is_relative_to(svg_repo):
@@ -179,15 +214,25 @@ def run_pair(*, svg_repo: Path, html_repo: Path, output: Path, svg_archive: Path
                             svg_archive, svg_repo, source)
     verified = verify_dependency_source(**asdict(package))
 
-    owner = _collect(output, svg_repo, "svg", environment)
-    consumer = _collect(output, html_repo, "html", environment, source=source)
+    verification = output / "verification"
+    verification.mkdir()
+    if shared_workspace:
+        workspace = output / "workspace"
+        svg_source, lock_sha256 = _prepare_collection_workspace(workspace, svg_repo, html_repo, host, output, environment)
+        shared = _collect(output, workspace, "shared", environment, source=svg_source)
+        verify_shared_workspace(workspace, svg_repo, html_repo)
+        result = verify_shared_dependency(package=package, collection=shared, workspace=workspace,
+                                          lock_sha256=lock_sha256, target=host,
+                                          llvm_profdata=profdata, llvm_cov=cov, output=verification)
+        verify_shared_workspace(workspace, svg_repo, html_repo)
+    else:
+        owner = _collect(output, svg_repo, "svg", environment)
+        consumer = _collect(output, html_repo, "html", environment, source=source)
+        result = verify_dependency_pair(package=package, owner=owner, dependency=consumer, target=host,
+                                        llvm_profdata=profdata, llvm_cov=cov, output=verification)
     if (_clean_revision(output, "svg-after", svg_repo, environment) != owner_commit
             or _clean_revision(output, "html-after", html_repo, environment) != html_commit):
         raise ValueError("an owner revision changed during paired collection")
-    verification = output / "verification"
-    verification.mkdir()
-    result = verify_dependency_pair(package=package, owner=owner, dependency=consumer, target=host,
-                                    llvm_profdata=profdata, llvm_cov=cov, output=verification)
     if result["sourceSha256"] != verified.source_sha256 or result["lockSha256"] != verified.lock_sha256:
         raise ValueError("locked package inputs changed during paired collection")
     result["htmlCommit"] = html_commit
@@ -203,11 +248,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--svg-repo", required=True, type=Path)
     parser.add_argument("--html-repo", required=True, type=Path)
     parser.add_argument("--svg-archive", type=Path, help="override the Cargo cache with the exact candidate archive")
+    parser.add_argument("--shared-workspace", action="store_true", help="measure both suites in one Cargo context")
     parser.add_argument("--output", required=True, type=Path, help="new evidence directory")
     args = parser.parse_args(argv)
     try:
         result = run_pair(svg_repo=args.svg_repo, html_repo=args.html_repo, output=args.output,
-                          svg_archive=args.svg_archive)
+                          svg_archive=args.svg_archive, shared_workspace=args.shared_workspace)
         print(json.dumps(result, sort_keys=True))
         return 0
     except (OSError, ValueError) as error:
