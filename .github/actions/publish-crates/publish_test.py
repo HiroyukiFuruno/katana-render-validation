@@ -84,6 +84,13 @@ class PublishCratesTest(unittest.TestCase):
                  "manifest_path": str(bridge / "Cargo.toml"),
                  "dependencies": [{"name": "katana-svg-engine", "path": str(self.workspace), "req": "=0.4.26"}]},
             ],
+            "resolve": {"nodes": [
+                {"id": svg, "deps": []},
+                {"id": drawing, "deps": [{
+                    "name": "katana-svg-engine", "pkg": svg,
+                    "dep_kinds": [{"kind": None, "target": None}],
+                }]},
+            ]},
         }), encoding="utf-8")
 
     def test_owner_workspace_verifies_both_published_packages_together(self) -> None:
@@ -118,26 +125,112 @@ class PublishCratesTest(unittest.TestCase):
 
     def test_owner_workspace_binds_dependency_to_published_archive(self) -> None:
         digest = "d" * 64
+        owner_id = "path+file:///fixture#katana-render-html@0.1.0"
+        dependency_id = "registry+https://github.com/rust-lang/crates.io-index#katana-svg-engine@0.4.26"
         dependency = {"name": "katana-svg-engine", "source": publish_crates.CRATES_IO_SOURCE,
-                      "req": "=0.4.26", "path": None}
+                      "req": "~0.4.25", "path": None, "rename": "svg-alias",
+                      "kind": "dev", "target": 'cfg(target_os = "macos")'}
+        (self.root / "metadata.json").write_text(json.dumps({
+            "packages": [
+                {"id": owner_id, "name": "katana-render-html", "version": "0.1.0",
+                 "dependencies": [dependency]},
+                {"id": dependency_id, "name": "katana-svg-engine", "version": "0.4.26",
+                 "source": publish_crates.CRATES_IO_SOURCE, "dependencies": []},
+            ],
+            "resolve": {"nodes": [{"id": owner_id, "deps": [{
+                "name": "svg_alias", "pkg": dependency_id,
+                "dep_kinds": [{"kind": "dev", "target": dependency["target"]}],
+            }]}]},
+        }), encoding="utf-8")
         lock = self.workspace / "Cargo.lock"
         source = publish_crates.CRATES_IO_SOURCE
         lock.write_text(
             f'[[package]]\nname = "katana-svg-engine"\nversion = "0.4.26"\n'
-            f'source = "{source}"\nchecksum = "{digest}"\n',
+            f'source = "{source}"\nchecksum = "{digest}"\n'
+            '\n[[package]]\nname = "katana-svg-engine"\nversion = "0.4.26"\n'
+            'source = "git+https://example.invalid/retained-source#cafe"\n',
             encoding="utf-8",
         )
-        packages = [{"name": "katana-render-html", "dependencies": [dependency]}]
-        with patch.object(publish_crates, "_verify_registry_checksum") as verify:
+        packages = [{"id": owner_id, "name": "katana-render-html", "dependencies": [dependency]}]
+        with (patch.dict(os.environ, self.env, clear=True),
+              patch.object(publish_crates, "_verify_registry_checksum") as verify):
             publish_crates.verify_owner_registry_dependencies(self.workspace, packages)
         verify.assert_called_once_with("katana-svg-engine", "0.4.26", digest, download=True)
-        with self.assertRaisesRegex(publish_crates.PublicationError, "crates.io version"):
-            publish_crates.verify_owner_registry_dependencies(
-                self.workspace, [{"dependencies": [{**dependency, "source": "registry+https://foreign.invalid"}]}],
-            )
+        with self.assertRaisesRegex(publish_crates.PublicationError, "must use crates.io"):
+            with patch.dict(os.environ, self.env, clear=True):
+                publish_crates.verify_owner_registry_dependencies(
+                    self.workspace, [{"id": owner_id, "dependencies": [{**dependency, "source": "registry+https://foreign.invalid"}]}],
+                )
         lock.write_text(lock.read_text().replace(source, "registry+https://foreign.invalid"), encoding="utf-8")
-        with self.assertRaisesRegex(publish_crates.CoverageBindingError, "source is not crates.io"):
+        with (self.assertRaisesRegex(publish_crates.CoverageBindingError, "source is not crates.io"),
+              patch.dict(os.environ, self.env, clear=True)):
             publish_crates.verify_owner_registry_dependencies(self.workspace, packages)
+
+    def test_owner_dependency_rejects_dev_git_edges(self) -> None:
+        owner_id = "path+file:///fixture#katana-render-html@0.1.0"
+        dependency_id = "git+https://example.invalid/old#katana-old@0.1.1"
+        package = {"id": owner_id, "name": "katana-render-html", "dependencies": [{
+            "name": "katana-old", "source": dependency_id, "req": "^0.1.1", "kind": "dev",
+        }]}
+        (self.root / "metadata.json").write_text(json.dumps({
+            "packages": [{"id": dependency_id, "name": "katana-old", "version": "0.1.1", "source": dependency_id}],
+            "resolve": {"nodes": [{"id": owner_id, "deps": [{
+                "name": "katana-old", "pkg": dependency_id,
+                "dep_kinds": [{"kind": "dev", "target": None}],
+            }]}]},
+        }), encoding="utf-8")
+        with (patch.dict(os.environ, self.env, clear=True),
+              self.assertRaisesRegex(publish_crates.PublicationError, "must use crates.io")):
+            publish_crates.verify_owner_registry_dependencies(self.workspace, [package])
+
+    def test_owner_dependency_resolution_rejects_missing_target(self) -> None:
+        owner_id = "path+file:///fixture#katana-render-html@0.1.0"
+        package = {"id": owner_id, "name": "katana-render-html", "dependencies": [{
+            "name": "katana-svg-engine", "source": publish_crates.CRATES_IO_SOURCE, "req": "^0.4.26",
+        }]}
+        (self.root / "metadata.json").write_text(json.dumps({
+            "packages": [], "resolve": {"nodes": [{"id": owner_id, "deps": [{
+                "name": "katana-svg-engine", "pkg": "missing",
+                "dep_kinds": [{"kind": None, "target": None}],
+            }]}]},
+        }), encoding="utf-8")
+        with (patch.dict(os.environ, self.env, clear=True),
+              self.assertRaisesRegex(publish_crates.PublicationError, "locked Cargo dependency must use crates.io")):
+            publish_crates.verify_owner_registry_dependencies(self.workspace, [package])
+
+    def test_real_cargo_locked_metadata_exposes_resolved_deps(self) -> None:
+        fixture = self.root / "cargo-fixture"
+        engine = fixture / "svg"
+        engine.mkdir(parents=True)
+        (fixture / "Cargo.toml").write_text(
+            '[package]\nname = "consumer"\nversion = "0.1.0"\nedition = "2021"\n\n'
+            '[dependencies]\nsvg_alias = { package = "katana-svg-engine", path = "svg", version = "~0.4.26" }\n',
+            encoding="utf-8",
+        )
+        (engine / "Cargo.toml").write_text(
+            '[package]\nname = "katana-svg-engine"\nversion = "0.4.26"\nedition = "2021"\n',
+            encoding="utf-8",
+        )
+        (fixture / "src").mkdir()
+        (fixture / "src/lib.rs").write_text("pub fn fixture() {}\n", encoding="utf-8")
+        (engine / "src").mkdir()
+        (engine / "src/lib.rs").write_text("pub fn fixture() {}\n", encoding="utf-8")
+        first = subprocess.run(
+            ["cargo", "metadata", "--format-version", "1"], cwd=fixture,
+            check=False, capture_output=True, text=True,
+        )
+        self.assertEqual(first.returncode, 0, first.stderr)
+        locked = subprocess.run(
+            ["cargo", "metadata", "--locked", "--all-features", "--format-version", "1"],
+            cwd=fixture, check=False, capture_output=True, text=True,
+        )
+        self.assertEqual(locked.returncode, 0, locked.stderr)
+        graph = json.loads(locked.stdout)["resolve"]
+        consumer = next(node for node in graph["nodes"] if node["id"].endswith("#consumer@0.1.0"))
+        self.assertTrue(consumer["dependencies"])
+        self.assertTrue(consumer["deps"])
+        self.assertEqual(consumer["deps"][0]["name"], "svg_alias")
+        self.assertIn("kind", consumer["deps"][0]["dep_kinds"][0])
 
     def test_owner_workspace_refuses_to_publish_after_mismatched_existing_predecessor(self) -> None:
         self.write_renderer_workspace()
