@@ -95,6 +95,46 @@ def cargo_metadata(workspace: Path) -> dict[str, Any]:
         raise PublicationError("cargo metadata was not JSON") from error
 
 
+def cargo_resolution_metadata(workspace: Path) -> dict[str, Any]:
+    """Read Cargo's locked, fully resolved package graph for publication checks."""
+    result = _run_cargo(workspace, ["metadata", "--locked", "--all-features", "--format-version", "1"], capture=True)
+    if result.returncode:
+        raise PublicationError("cargo metadata --locked dependency resolution failed")
+    try:
+        metadata = _object(json.loads(result.stdout), "invalid cargo dependency metadata")
+    except json.JSONDecodeError as error:
+        raise PublicationError("cargo dependency metadata was not JSON") from error
+    if not isinstance(metadata.get("resolve"), dict):
+        raise PublicationError("cargo dependency metadata has no resolve graph")
+    return metadata
+
+
+def _resolved_owner_dependencies(
+    package: dict[str, Any], metadata: dict[str, Any],
+) -> dict[tuple[str, str | None, str | None], set[str]]:
+    owner = package.get("id")
+    nodes = metadata["resolve"].get("nodes")
+    if not isinstance(owner, str) or not isinstance(nodes, list):
+        raise PublicationError("Cargo owner identity or resolve nodes are invalid")
+    matches = [node for node in nodes if isinstance(node, dict) and node.get("id") == owner]
+    if len(matches) != 1 or not isinstance(matches[0].get("deps"), list):
+        raise PublicationError(f"Cargo resolve graph has no unique owner: {package.get('name')}")
+    bindings: dict[tuple[str, str | None, str | None], set[str]] = {}
+    for value in matches[0]["deps"]:
+        edge = _object(value, "invalid resolved Cargo dependency")
+        alias, identity, kinds = edge.get("name"), edge.get("pkg"), edge.get("dep_kinds")
+        if not isinstance(alias, str) or not isinstance(identity, str) or not isinstance(kinds, list) or not kinds:
+            raise PublicationError("Cargo dependency edge is invalid")
+        for value in kinds:
+            kind_row = _object(value, "invalid resolved Cargo dependency kind")
+            kind, target = kind_row.get("kind"), kind_row.get("target")
+            if kind not in (None, "dev", "build") or (target is not None and not isinstance(target, str)):
+                raise PublicationError("Cargo dependency kind or target is invalid")
+            key = (alias.replace("-", "_"), kind, target)
+            bindings.setdefault(key, set()).add(identity)
+    return bindings
+
+
 def _workspace_dependency(
     path: Path, name: Any, requirement: Any, predecessors: dict[Path, tuple[str, str]],
 ) -> bool:
@@ -276,17 +316,41 @@ def verify_registry_archive(target: Path, name: str, version: str, *, download: 
 
 
 def verify_owner_registry_dependencies(workspace: Path, packages: list[dict[str, Any]]) -> None:
+    metadata = cargo_resolution_metadata(workspace)
+    resolved = metadata.get("packages")
+    if not isinstance(resolved, list):
+        raise PublicationError("Cargo dependency metadata has no package list")
+    by_id: dict[str, dict[str, Any]] = {}
+    for value in resolved:
+        entry = _object(value, "invalid resolved Cargo package")
+        identity = entry.get("id")
+        if not isinstance(identity, str) or identity in by_id:
+            raise PublicationError("Cargo dependency package identity is invalid or duplicated")
+        by_id[identity] = entry
+
     dependencies: set[tuple[str, str]] = set()
     for package in packages:
-        for dependency in package["dependencies"]:
-            name = dependency.get("name")
-            if not isinstance(name, str) or not name.startswith("katana-") or dependency.get("path") is not None:
+        bindings = _resolved_owner_dependencies(package, metadata)
+        for declaration in package["dependencies"]:
+            name = declaration.get("name")
+            if not isinstance(name, str) or not name.startswith("katana-") or declaration.get("path") is not None:
                 continue
-            requirement = dependency.get("req")
-            if (dependency.get("source") != CRATES_IO_SOURCE or not isinstance(requirement, str)
-                    or not requirement.startswith("=") or not VERSION.fullmatch(requirement[1:])):
-                raise PublicationError(f"owner dependency must pin a crates.io version: {name}")
-            dependencies.add((name, requirement[1:]))
+            if declaration.get("source") != CRATES_IO_SOURCE:
+                raise PublicationError(f"owner dependency must use crates.io: {name}")
+            alias = declaration.get("rename") or name
+            if not isinstance(alias, str):
+                raise PublicationError(f"invalid Cargo alias for {name}")
+            key = (alias.replace("-", "_"), declaration.get("kind"), declaration.get("target"))
+            identities = bindings.get(key, set())
+            if len(identities) != 1:
+                raise PublicationError(f"Cargo dependency has no unique locked resolution: {name}")
+            entry = by_id.get(next(iter(identities)))
+            if entry is None or entry.get("name") != name or entry.get("source") != CRATES_IO_SOURCE:
+                raise PublicationError(f"locked Cargo dependency must use crates.io: {name}")
+            version = entry.get("version")
+            if not isinstance(version, str) or not VERSION.fullmatch(version):
+                raise PublicationError(f"invalid locked Cargo dependency version: {name}")
+            dependencies.add((name, version))
     if dependencies:
         for (name, version), digest in locked_crates_io_checksums(workspace, dependencies).items():
             _verify_registry_checksum(name, version, digest, download=True)

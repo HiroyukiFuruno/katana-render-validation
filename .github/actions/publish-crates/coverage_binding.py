@@ -111,8 +111,16 @@ def locked_crates_io_checksums(
     workspace: Path, dependencies: set[tuple[str, str]],
 ) -> dict[tuple[str, str], str]:
     lock, _ = _cargo_lock(workspace)
-    return {(name, version): _registry_row(lock, name, version)["checksum"]
-            for name, version in sorted(dependencies)}
+    checksums: dict[tuple[str, str], str] = {}
+    for name, version in sorted(dependencies):
+        rows = [row for row in _lock_rows(lock, name) if row.get("version") == version]
+        registry = [row for row in rows if row.get("source") == CRATES_IO_SOURCE]
+        if len(registry) != 1:
+            if rows and not registry:
+                raise CoverageBindingError(f"Cargo.lock {name} source is not crates.io")
+            raise CoverageBindingError(f"Cargo.lock must contain one crates.io {name} {version} row")
+        checksums[name, version] = _sha(registry[0].get("checksum"), f"Cargo.lock checksum for {name}", SHA256)
+    return checksums
 
 
 def _single_registry_row(lock: dict[str, Any], name: str) -> dict[str, Any]:
