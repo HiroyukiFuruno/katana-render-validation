@@ -50,7 +50,7 @@ def cache_settings(cwd, env):
         "SCCACHE_SERVER_UDS": str(cache / "server.sock"),
         "SCCACHE_CONF": os.devnull,
         "SCCACHE_DIR": str(cache / "objects"),
-        "SCCACHE_CACHE_SIZE": "2G",
+        "SCCACHE_CACHE_SIZE": "4G",
     }
 
 
