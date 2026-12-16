@@ -155,14 +155,15 @@ class GateTests(unittest.TestCase):
                 return {"sha": path_text.rsplit("/", 1)[1], "tree": {"sha": tree}}
             if "runs?event=pull_request" in path_text:
                 return {"workflow_runs": [{"id": 21, "run_attempt": 2, "workflow_id": 12,
-                    "path": ".github/workflows/html-native.yml", "head_sha": "e" * 40, "head_branch": "release/html",
+                    "path": ".github/workflows/html-native.yml", "head_sha": head_sha, "head_branch": "release/html",
                     "event": "pull_request", "status": "completed", "conclusion": "success", "run_started_at": "2026-12-10T00:00:01Z",
+                    "head_repository": {"full_name": "HiroyukiFuruno/example"},
                     "repository": {"full_name": "HiroyukiFuruno/example"}, "pull_requests": [{"number": 8, "head": {"sha": head_sha}}]}]}
             if "/actions/runs/21/" in path_text:
-                return {"jobs": [{"name": "preflight", "run_id": 21, "run_attempt": 2, "head_sha": "e" * 40,
+                return {"jobs": [{"name": "preflight", "run_id": 21, "run_attempt": 2, "head_sha": head_sha,
                                   "status": "completed", "conclusion": "success"},
                     {"name": "Native paired HTML time and RSS nonregression", "run_id": 21, "run_attempt": 2,
-                     "head_sha": "e" * 40, "status": "completed", "conclusion": "success"}]}
+                     "head_sha": head_sha, "status": "completed", "conclusion": "success"}]}
             raise AssertionError(path_text)
 
         result = gate.verify(fetch, self.environment, path)
@@ -199,10 +200,14 @@ class GateTests(unittest.TestCase):
             return gate._merged_pr_workflow(fetch, repo, workflow, merged, ["preflight"])
 
         self.assertEqual(verify([pull], {})["runId"], 21)
+        previous = {**pull, "number": 7, "head": {**head, "sha": "f" * 40}}
+        self.assertEqual(verify([previous, pull], {})["runId"], 21)
         for rows, change in (
             ([pull, {**pull, "number": 9}], {}),
+            ([previous] * 99 + [pull], {}),
             ([{**pull, "base": {"ref": "release/other", "repo": repository}}], {}),
             ([pull], {"head_sha": "e" * 40}),
+            ([pull], {"head_sha": "e" * 40, "pull_requests": [{"number": 8, "head": {"sha": head_sha}}]}),
             ([pull], {"head_repository": {"full_name": "elsewhere/example"}}),
             ([pull], {"created_at": "2026-12-09T00:00:00Z"}),
             ([pull], {"pull_requests": [{"number": 9, "head": {"sha": head_sha}}]}),
@@ -214,7 +219,8 @@ class GateTests(unittest.TestCase):
     def test_merged_pr_job_attempt_field_is_optional_but_bound_when_present(self) -> None:
         merged = {"number": 8, "headSha": "c" * 40, "branch": "release/html"}
         run = {"id": 21, "run_attempt": 2, "workflow_id": 12, "path": ".github/workflows/html-native.yml",
-               "head_sha": "e" * 40, "head_branch": "release/html", "event": "pull_request",
+               "head_sha": merged["headSha"], "head_branch": "release/html", "event": "pull_request",
+               "head_repository": {"full_name": "HiroyukiFuruno/example"},
                "status": "completed", "conclusion": "success", "repository": {"full_name": "HiroyukiFuruno/example"},
                "pull_requests": [{"number": 8, "head": {"sha": merged["headSha"]}}]}
 
