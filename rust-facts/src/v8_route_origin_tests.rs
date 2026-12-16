@@ -5,6 +5,39 @@ const ORIGIN_INITIALIZER: &str = concat!(
     "            false,\n            false,\n            None,\n        );\n",
 );
 const ORIGIN_COMPILE: &str = "        v8::Script::compile(scope, source, Some(&origin))";
+const REGISTRY_ORIGIN_SOURCE: &str = r#"
+pub(crate) struct ScriptCompiler;
+
+impl ScriptCompiler {
+    pub(crate) fn compile_with_origin<'scope>(
+        scope: &mut v8::PinScope<'scope, '_>,
+        source: v8::Local<'scope, v8::String>,
+        origin_name: v8::Local<'scope, v8::String>,
+    ) -> Option<v8::Local<'scope, v8::Script>> {
+        let origin = Self::origin(scope, origin_name);
+        v8::Script::compile(scope, source, Some(&origin))
+    }
+
+    fn origin<'scope>(
+        scope: &mut v8::PinScope<'scope, '_>,
+        origin_name: v8::Local<'scope, v8::String>,
+    ) -> v8::ScriptOrigin<'scope> {
+        v8::ScriptOrigin::new(
+            scope,
+            origin_name.into(),
+            0,
+            0,
+            false,
+            0,
+            Some(origin_name.into()),
+            false,
+            false,
+            false,
+            None,
+        )
+    }
+}
+"#;
 const ORIGIN_HELPER_BODY: &str = concat!(
     "        let origin = v8::ScriptOrigin::new(\n",
     "            scope,\n            origin_name.into(),\n            0,\n            0,\n",
@@ -92,6 +125,67 @@ fn v8_route_ast_linter_rejects_origin_helper_statement_shapes() -> Result<(), St
             Some(*expected)
         );
         sources.get_mut(path).ok_or("missing V8 source")?.ast = original.clone();
+    }
+    Ok(())
+}
+
+#[test]
+fn v8_route_accepts_the_registry_runtime_origin_helper_shape() -> Result<(), String> {
+    let mut sources = crate::v8_route::test_support::actual_sources()?;
+    let path = crate::source::RUST_INPUTS[6];
+    sources.insert(path, crate::source::parsed_source(REGISTRY_ORIGIN_SOURCE)?);
+
+    assert_eq!(
+        crate::v8_compile::inspect_compiler_helper(&sources, &mut Vec::new()),
+        Ok(())
+    );
+    Ok(())
+}
+
+#[test]
+fn v8_route_rejects_registry_origin_helper_mutations() -> Result<(), String> {
+    for (before, after, expected) in [
+        (
+            "let origin = Self::origin(scope, origin_name);",
+            "let origin = Self::other(scope, origin_name);",
+            "v8-script-origin-helper:origin",
+        ),
+        (
+            "Self::origin(scope, origin_name)",
+            "Self::origin(origin_name, scope)",
+            "v8-script-origin-helper:origin",
+        ),
+        (
+            "            Some(origin_name.into()),",
+            "            Some(other_name.into()),",
+            "v8-script-origin-helper:origin",
+        ),
+        (
+            "    fn origin<'scope>(",
+            "    pub(crate) fn origin<'scope>(",
+            "v8-script-origin-helper:origin",
+        ),
+        (
+            "    fn origin<'scope>(",
+            "    #[cfg(test)]\n    fn origin<'scope>(",
+            "v8-script-origin-helper:origin",
+        ),
+    ] {
+        let mut sources = crate::v8_route::test_support::actual_sources()?;
+        let path = crate::source::RUST_INPUTS[6];
+        if REGISTRY_ORIGIN_SOURCE.matches(before).count() != 1 {
+            return Err(format!(
+                "expected a unique registry source mutation anchor: {before}"
+            ));
+        }
+        let changed = REGISTRY_ORIGIN_SOURCE.replacen(before, after, 1);
+        sources.insert(path, crate::source::parsed_source(&changed)?);
+        assert_eq!(
+            crate::v8_compile::inspect_compiler_helper(&sources, &mut Vec::new())
+                .err()
+                .as_deref(),
+            Some(expected)
+        );
     }
     Ok(())
 }

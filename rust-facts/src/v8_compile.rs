@@ -87,12 +87,9 @@ fn inspect_origin_helpers(
 ) -> Result<(), String> {
     let helper_path = RUST_INPUTS[V8_SCRIPT_INPUT_INDEX];
     let registration_path = RUST_INPUTS[LIBRARY_MODULE_INPUT_INDEX];
-    let helper = super::source::method(
-        &sources[helper_path].ast,
-        "ScriptCompiler",
-        "compile_with_origin",
-    )?;
-    validate_origin_helper(helper)?;
+    let file = &sources[helper_path].ast;
+    let helper = super::source::method(file, "ScriptCompiler", "compile_with_origin")?;
+    validate_origin_helper(file, helper)?;
     let module = private_module(&sources[registration_path].ast)?;
     record_fact(facts, "v8-script-origin-helper", helper_path, helper.span());
     record_fact(
@@ -104,17 +101,83 @@ fn inspect_origin_helpers(
     Ok(())
 }
 
-fn validate_origin_helper(helper: &syn::ImplItemFn) -> Result<(), String> {
+fn validate_origin_helper(file: &syn::File, helper: &syn::ImplItemFn) -> Result<(), String> {
     if helper.block.stmts.len() != 2 {
         return Err("v8-script-origin-helper:statement-count".into());
     }
     let origin = super::source::local(&helper.block, 0, "origin")?;
-    require_origin_constructor(origin)?;
+    let constructor = if let Some(invocation) = call(origin)
+        && super::source::path_name_from_expr(&invocation.func) == "Self::origin"
+    {
+        if invocation.args.len() != 2
+            || !ident(&invocation.args[0], "scope")
+            || !ident(&invocation.args[1], "origin_name")
+        {
+            return Err("v8-script-origin-helper:origin".into());
+        }
+        delegated_origin(file, helper).ok_or("v8-script-origin-helper:origin")?
+    } else {
+        origin
+    };
+    require_origin_constructor(constructor)?;
     let syn::Stmt::Expr(compiled, _) = &helper.block.stmts[1] else {
         return Err("v8-script-origin-helper:compile".into());
     };
     require_origin_compile(compiled)?;
     Ok(())
+}
+
+fn delegated_origin<'a>(file: &'a syn::File, caller: &syn::ImplItemFn) -> Option<&'a syn::Expr> {
+    let owner = file.items.iter().find_map(|item| {
+        let syn::Item::Impl(owner) = item else {
+            return None;
+        };
+        owner.items.iter().any(|member| {
+            matches!(member, syn::ImplItem::Fn(method) if std::ptr::eq(method, caller))
+        }).then_some(owner)
+    })?;
+    let mut methods = owner.items.iter().filter_map(|member| match member {
+        syn::ImplItem::Fn(method) if method.sig.ident == "origin" => Some(method),
+        _ => None,
+    });
+    let method = methods.next()?;
+    if methods.next().is_some()
+        || !std::ptr::eq(
+            super::source::method(file, "ScriptCompiler", "origin").ok()?,
+            method,
+        )
+        || !owner.attrs.is_empty()
+        || !caller.attrs.is_empty()
+        || !method.attrs.is_empty()
+        || !matches!(method.vis, syn::Visibility::Inherited)
+        || method.sig.asyncness.is_some()
+        || !matches!(method.sig.safety, syn::Safety::Default)
+    {
+        return None;
+    }
+    let params: Option<Vec<_>> = method
+        .sig
+        .inputs
+        .iter()
+        .map(|input| match input {
+            syn::FnArg::Typed(argument) => match argument.pat.as_ref() {
+                syn::Pat::Ident(binding)
+                    if binding.by_ref.is_none() && binding.subpat.is_none() =>
+                {
+                    Some(binding.ident.to_string())
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    if params?.as_slice() != ["scope", "origin_name"] {
+        return None;
+    }
+    match method.block.stmts.as_slice() {
+        [syn::Stmt::Expr(expression, None)] => Some(expression),
+        _ => None,
+    }
 }
 
 fn private_module(file: &syn::File) -> Result<&syn::ItemMod, String> {
