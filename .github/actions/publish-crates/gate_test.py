@@ -168,6 +168,49 @@ class GateTests(unittest.TestCase):
         result = gate.verify(fetch, self.environment, path)
         self.assertEqual(result["mergedPr"]["number"], 8)
 
+    def test_recovers_only_one_exact_pr_when_workflow_bindings_are_empty(self) -> None:
+        repo = "HiroyukiFuruno/example"
+        head_sha = "c" * 40
+        repository = {"full_name": repo}
+        head = {"ref": "release/html", "sha": head_sha, "repo": repository}
+        pull = {"number": 8, "head": head, "base": {"ref": "main", "repo": repository},
+                "created_at": "2026-12-10T00:00:00Z", "merged_at": "2026-12-12T00:00:00Z"}
+        merged = {"number": 8, "headSha": head_sha, "branch": "release/html", "pull": pull}
+        workflow = "html-native.yml"
+        registration = {"id": 12, "path": f".github/workflows/{workflow}", "state": "active"}
+        run = {"id": 21, "run_attempt": 2, "workflow_id": 12, "path": registration["path"],
+               "head_sha": head_sha, "head_branch": "release/html", "head_repository": repository,
+               "event": "pull_request", "status": "completed", "conclusion": "success",
+               "created_at": "2026-12-11T00:00:00Z", "repository": repository, "pull_requests": []}
+        jobs = {"jobs": [{"name": "preflight", "run_id": 21, "run_attempt": 2, "head_sha": head_sha,
+                          "status": "completed", "conclusion": "success"}]}
+
+        def verify(rows: list[dict], run_changes: dict) -> dict:
+            def fetch(url: str) -> object:
+                if url.endswith(f"/actions/workflows/{workflow}"):
+                    return registration
+                if "runs?event=pull_request" in url:
+                    return {"workflow_runs": [{**run, **run_changes}]}
+                if url.endswith("/pulls?state=all&head=HiroyukiFuruno%3Arelease%2Fhtml&per_page=100"):
+                    return rows
+                if url.endswith("/actions/runs/21/attempts/2/jobs?per_page=100"):
+                    return jobs
+                self.fail(f"unexpected API call: {url}")
+            return gate._merged_pr_workflow(fetch, repo, workflow, merged, ["preflight"])
+
+        self.assertEqual(verify([pull], {})["runId"], 21)
+        for rows, change in (
+            ([pull, {**pull, "number": 9}], {}),
+            ([{**pull, "base": {"ref": "release/other", "repo": repository}}], {}),
+            ([pull], {"head_sha": "e" * 40}),
+            ([pull], {"head_repository": {"full_name": "elsewhere/example"}}),
+            ([pull], {"created_at": "2026-12-09T00:00:00Z"}),
+            ([pull], {"pull_requests": [{"number": 9, "head": {"sha": head_sha}}]}),
+        ):
+            with self.subTest(rows=rows, change=change):
+                with self.assertRaisesRegex(gate.GateError, "bound successful PR workflow is absent"):
+                    verify(rows, change)
+
     def test_merged_pr_job_attempt_field_is_optional_but_bound_when_present(self) -> None:
         merged = {"number": 8, "headSha": "c" * 40, "branch": "release/html"}
         run = {"id": 21, "run_attempt": 2, "workflow_id": 12, "path": ".github/workflows/html-native.yml",

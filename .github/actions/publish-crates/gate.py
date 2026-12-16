@@ -217,18 +217,46 @@ def _merged_pr_workflow(fetch: Fetch, repository: str, workflow: str, merged: Js
     if not isinstance(rows, list):
         raise GateError("PR workflow run list is invalid")
     candidates: list[JsonObject] = []
+    recovered: list[JsonObject] = []
     for raw in rows:
         run = _object(raw, "PR workflow run")
         repository_row = _object(run.get("repository"), "PR workflow repository")
+        if not (run.get("workflow_id") == workflow_id and run.get("path") == f".github/workflows/{workflow}"
+                and run.get("event") == "pull_request" and run.get("head_branch") == branch
+                and repository_row.get("full_name") == repository):
+            continue
         bindings = run.get("pull_requests")
         bound = isinstance(bindings, list) and any(
             isinstance(binding, dict) and binding.get("number") == merged["number"]
             and _object(binding.get("head"), "PR run head").get("sha") == head_sha for binding in bindings
         )
-        if (run.get("workflow_id") == workflow_id and run.get("path") == f".github/workflows/{workflow}"
-                and run.get("event") == "pull_request" and run.get("head_branch") == branch
-                and repository_row.get("full_name") == repository and bound):
+        if bound:
             candidates.append(run)
+        elif bindings == [] and run.get("head_sha") == head_sha:
+            head_repository = run.get("head_repository")
+            if isinstance(head_repository, dict) and head_repository.get("full_name") == repository:
+                recovered.append(run)
+    if recovered:
+        # GitHubが実行一覧にPRを返さない場合も、同じブランチのPRが一意の場合に限って照合する。
+        owner = repository.split("/", 1)[0]
+        head_query = quote(f"{owner}:{branch}", safe="")
+        pulls = fetch(f"{base}/pulls?state=all&head={head_query}&per_page=100")
+        if isinstance(pulls, list) and len(pulls) == 1:
+            pull = _object(pulls[0], "unique PR for workflow branch")
+            pull_head = _object(pull.get("head"), "unique PR head")
+            pull_base = _object(pull.get("base"), "unique PR base")
+            detail = _object(merged.get("pull"), "merged PR detail")
+            if (pull.get("number") == merged["number"] and pull_head.get("ref") == branch
+                    and pull_head.get("sha") == head_sha and pull_base.get("ref") == "main"
+                    and _object(pull_head.get("repo"), "unique PR head repository").get("full_name") == repository
+                    and _object(pull_base.get("repo"), "unique PR base repository").get("full_name") == repository):
+                opened = _string(detail.get("created_at"), "merged PR creation time")
+                closed = _string(detail.get("merged_at"), "merged PR merge time")
+                for run in recovered:
+                    created = _string(run.get("created_at"), "PR workflow creation time")
+                    timestamps = (opened, created, closed)
+                    if all(re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", t) for t in timestamps) and opened <= created <= closed:
+                        candidates.append(run)
     _require(bool(candidates), "bound successful PR workflow is absent")
     candidates.sort(key=lambda row: (str(row.get("run_started_at", "")), _positive(row.get("id"), "PR run id")))
     run = candidates[-1]
