@@ -7,9 +7,11 @@ import sys
 
 MAX_LINES = 200
 SOURCE_EXTENSIONS = frozenset({
-    ".bash", ".c", ".cc", ".cjs", ".cpp", ".css", ".go", ".h", ".hpp", ".html",
-    ".java", ".js", ".jsx", ".just", ".kt", ".mjs", ".php", ".psd1", ".ps1", ".psm1",
-    ".py", ".rb", ".rs", ".sh", ".sql", ".swift", ".ts", ".tsx", ".yaml", ".yml", ".zsh",
+    ".bash", ".c", ".cc", ".cjs", ".cpp", ".cs", ".css", ".cxx", ".dart", ".ex", ".exs",
+    ".fs", ".fsx", ".go", ".h", ".hpp", ".html", ".hxx", ".java", ".js", ".jsx", ".just",
+    ".kt", ".kts", ".lua", ".mjs", ".php", ".pl", ".psd1", ".ps1", ".psm1", ".py", ".r",
+    ".rb", ".rs", ".scala", ".sh", ".sql", ".svelte", ".swift", ".ts", ".tsx", ".vue",
+    ".yaml", ".yml", ".zig", ".zsh",
 })
 SOURCE_FILENAMES = frozenset({"Justfile", "justfile", "Makefile", "makefile"})
 

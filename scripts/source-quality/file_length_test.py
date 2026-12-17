@@ -184,6 +184,12 @@ class FileLengthTests(unittest.TestCase):
             with self.assertRaises(file_length.FileLengthError):
                 file_length._full_files(Path(empty))
 
+    def test_new_language_source_exceeds_limit(self) -> None:
+        for name in ("src/example.cs", "src/example.zig", "src/example.ex"):
+            self.write(name, 201)
+        violations = file_length.find_violations(file_length._full_files(self.root))
+        self.assertEqual({path.name for path, _count in violations}, {"example.cs", "example.zig", "example.ex"})
+
 
 if __name__ == "__main__":
     unittest.main()
