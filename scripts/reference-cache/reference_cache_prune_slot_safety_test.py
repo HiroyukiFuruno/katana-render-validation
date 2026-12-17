@@ -65,3 +65,14 @@ class ReferenceCachePruneSlotSafetyTests(ReferenceCacheTestCase):
         retain = self.run_owner([{"op": "retain", "slot": self.inputs["slot"], "currentKey": self.key}])
         self.assertNotEqual(retain.returncode, 0)
         self.assertTrue(registry.is_symlink())
+
+    def test_slot_pending_symlink_does_not_overwrite_external_file(self) -> None:
+        self.assertEqual(self.run_owner([self.publish_operation()]).returncode, 0)
+        external = self.root.parent / "foreign-slot-pending.json"
+        external.write_text("keep-slot")
+        pending = self.root / "..reference-cache-slots.json.pending"
+        pending.symlink_to(external)
+        result = self.run_owner([{"op": "retain", "slot": self.inputs["slot"], "currentKey": self.key}])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(external.read_text(), "keep-slot")
+        self.assertTrue(pending.is_symlink())

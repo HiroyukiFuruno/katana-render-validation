@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from cache_types import SCHEMA, stable_json, input_key
-from cache_retention_journal import JOURNAL_SCHEMA
+from cache_retention_journal import JOURNAL_SCHEMA, reserve
 from reference_cache_test_support import ReferenceCacheTestCase
 
 
@@ -68,3 +68,21 @@ class ReferenceCacheRetentionSafetyTests(ReferenceCacheTestCase):
         self.assertTrue(entry.is_dir())
         self.assertTrue(registry.is_symlink())
         self.assertEqual(target.read_bytes(), original)
+
+    def test_retention_pending_symlink_does_not_overwrite_external_file(self) -> None:
+        self.assertEqual(self.run_owner([self.publish_operation()]).returncode, 0)
+        external = self.root.parent / "foreign-retention-pending.json"
+        external.write_text("keep-retention")
+        pending = self.root / "..reference-cache-retention.json.pending"
+        pending.symlink_to(external)
+        reserve(self.root, [self.root / self.key])
+        self.assertEqual(external.read_text(), "keep-retention")
+        self.assertTrue(pending.is_symlink())
+
+    def test_stale_pending_file_does_not_block_later_writes(self) -> None:
+        self.assertEqual(self.run_owner([self.publish_operation()]).returncode, 0)
+        pending = self.root / "..reference-cache-retention.json.pending"
+        pending.write_text("interrupted-write")
+        reserve(self.root, [self.root / self.key])
+        reserve(self.root, [self.root / self.key])
+        self.assertEqual(pending.read_text(), "interrupted-write")

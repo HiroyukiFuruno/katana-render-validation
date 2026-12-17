@@ -49,16 +49,31 @@ export class OfficialReferenceCache {
   ) {}
   async key(inputs: ReferenceCacheInputs): Promise<string> {
     const result = await this.runBatch([{ op: "key", inputs }]);
-    if (typeof result[0] !== "string") throw new Error("reference cache key response type mismatch");
+    if (typeof result[0] !== "string")
+      throw new Error("reference cache key response type mismatch");
     return result[0];
   }
-  async publish(inputs: ReferenceCacheInputs, files: ReferenceCacheFile[], protectedKeys: readonly string[], key?: string): Promise<boolean> {
-    if (new Set(protectedKeys).size !== protectedKeys.length) throw new Error("publish protectedKeys must be unique");
-    const result = await this.runBatch([{ op: "publish", ...(key === undefined ? {} : { key }), inputs, files, protectedKeys }]);
-    if (typeof result[0] !== "boolean") throw new Error("reference cache publish response type mismatch");
+  async publish(
+    inputs: ReferenceCacheInputs,
+    files: ReferenceCacheFile[],
+    protectedKeys: readonly string[],
+    key?: string,
+  ): Promise<boolean> {
+    if (new Set(protectedKeys).size !== protectedKeys.length)
+      throw new Error("publish protectedKeys must be unique");
+    const result = await this.runBatch([
+      { op: "publish", ...(key === undefined ? {} : { key }), inputs, files, protectedKeys },
+    ]);
+    if (typeof result[0] !== "boolean")
+      throw new Error("reference cache publish response type mismatch");
     return result[0];
   }
-  async materialize(inputs: ReferenceCacheInputs, destination: string, expectedFiles: readonly string[], key?: string): Promise<boolean> {
+  async materialize(
+    inputs: ReferenceCacheInputs,
+    destination: string,
+    expectedFiles: readonly string[],
+    key?: string,
+  ): Promise<boolean> {
     if (
       !path.isAbsolute(destination) ||
       expectedFiles.length === 0 ||
@@ -66,13 +81,25 @@ export class OfficialReferenceCache {
     ) {
       throw new Error("materialize requires a fresh absolute destination and unique expectedFiles");
     }
-    const result = await this.runBatch([{ op: "materialize", ...(key === undefined ? {} : { key }), inputs, destination, expectedFiles }]);
-    if (typeof result[0] !== "boolean") throw new Error("reference cache materialize response type mismatch");
+    const result = await this.runBatch([
+      {
+        op: "materialize",
+        ...(key === undefined ? {} : { key }),
+        inputs,
+        destination,
+        expectedFiles,
+      },
+    ]);
+    if (typeof result[0] !== "boolean")
+      throw new Error("reference cache materialize response type mismatch");
     return result[0];
   }
   async prune(maxBytes: number, protectedKeys: ReadonlySet<string> = new Set()): Promise<string[]> {
-    const result = await this.runBatch([{ op: "prune", maxBytes, protectedKeys: [...protectedKeys] }]);
-    if (!Array.isArray(result[0]) || result[0].some((value) => typeof value !== "string")) throw new Error("invalid cache prune response");
+    const result = await this.runBatch([
+      { op: "prune", maxBytes, protectedKeys: [...protectedKeys] },
+    ]);
+    if (!Array.isArray(result[0]) || result[0].some((value) => typeof value !== "string"))
+      throw new Error("invalid cache prune response");
     return result[0] as string[];
   }
   async retain(
@@ -113,7 +140,8 @@ export class OfficialReferenceCache {
     if (value.ok !== true) {
       if (exitCode === 75) throw new ReferenceCacheBusy();
       throw new Error(`reference cache owner failed (exit ${exitCode})`, {
-        cause: typeof value.error === "string" ? value.error : "owner returned an unclassified error",
+        cause:
+          typeof value.error === "string" ? value.error : "owner returned an unclassified error",
       });
     }
     if (!Array.isArray(value.results) || value.results.length !== operations.length) {
@@ -131,10 +159,11 @@ export class OfficialReferenceCache {
         throw new Error("reference cache key result type mismatch");
       if ((operation === "publish" || operation === "materialize") && typeof result !== "boolean")
         throw new Error(`reference cache ${String(operation)} result type mismatch`);
-      if (operation === "prune" && (!Array.isArray(result) || result.some((item) => typeof item !== "string")))
-        throw new Error("reference cache prune result type mismatch");
-      if (operation === "retain" && (!Array.isArray(result) || result.some((item) => typeof item !== "string")))
-        throw new Error("reference cache retain result type mismatch");
+      if (
+        (operation === "prune" || operation === "retain") &&
+        (!Array.isArray(result) || result.some((item) => typeof item !== "string"))
+      )
+        throw new Error(`reference cache ${operation} result type mismatch`);
     });
     return results as ReferenceCacheResult[];
   }

@@ -3,7 +3,9 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from unittest.mock import patch
 
+import cache_materialize
 from reference_cache_test_support import ReferenceCacheTestCase
 
 
@@ -129,6 +131,23 @@ class ReferenceCacheMaterializeTests(ReferenceCacheTestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue(temporary.is_dir())
         self.assertTrue(marker.is_file())
+
+    def test_marker_survives_directory_cleanup_failure(self) -> None:
+        self.assertEqual(self.run_owner([self.publish_operation()]).returncode, 0)
+        destination = Path(self.temp.name) / "cleanup-failure"
+        temporary = destination.parent / ".cleanup-failure.cache-1-token"
+        temporary.mkdir()
+        marker = temporary.with_name(temporary.name + ".marker")
+        marker.write_text(json.dumps({"schema": "katana-reference-cache-entry-v1", "kind": "materialize", "root": str(self.root.resolve()), "key": self.key, "destination": str(destination.resolve())}))
+        info = temporary.stat()
+        (self.root / ".materialize-runs.json").write_text(json.dumps({"schema": "katana-reference-cache-entry-v1", "runs": [{"root": str(self.root.resolve()), "key": self.key, "destination": str(destination.resolve()), "temporary": str(temporary.resolve()), "sidecar": str(marker.resolve()), "temporaryIdentity": {"dev": info.st_dev, "ino": info.st_ino, "mode": info.st_mode & 0o7777}}]}))
+        with patch("cache_materialize.shutil.rmtree", side_effect=OSError("injected cleanup failure")):
+            with self.assertRaises(OSError):
+                cache_materialize.remove_materialize_temps(self.root, self.key, destination)
+        self.assertTrue(marker.is_file())
+        self.assertTrue(temporary.is_dir())
+        self.assertEqual(cache_materialize.remove_materialize_temps(self.root, self.key, destination), 2)
+        self.assertFalse(marker.exists())
 
     def test_recover_rejects_registry_symlink_and_preserves_target(self) -> None:
         self.assertEqual(self.run_owner([self.publish_operation()]).returncode, 0)

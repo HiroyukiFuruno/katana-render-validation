@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -72,13 +73,23 @@ def read_entry(root: Path, key: str, inputs: dict[str, Any] | None, expected: li
 
 
 def atomic_json_write(path: Path, value: Any) -> None:
-    temporary = path.with_name(f".{path.name}.pending")
-    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    descriptor, temporary_value = tempfile.mkstemp(prefix=f".{path.name}.pending-", dir=path.parent)
+    temporary = Path(temporary_value)
+    info = os.fstat(descriptor)
+    identity = (info.st_dev, info.st_ino)
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
             stream.write(stable_json(value) + "\n")
             stream.flush()
             os.fsync(stream.fileno())
+        current = temporary.lstat()
+        if (current.st_dev, current.st_ino) != identity:
+            raise CacheInputError("JSON temporary identity changed")
         os.replace(temporary, path)
     finally:
-        temporary.unlink(missing_ok=True)
+        try:
+            current = temporary.lstat()
+            if (current.st_dev, current.st_ino) == identity:
+                temporary.unlink()
+        except FileNotFoundError:
+            pass

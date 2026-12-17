@@ -58,17 +58,35 @@ def update_materialize_registry(
         records.append(row)
     temporary_registry = root / REGISTRY_TEMP
     if temporary_registry.exists() or temporary_registry.is_symlink():
-        if temporary_registry.is_symlink() or not temporary_registry.is_file():
-            raise CacheInputError("registry temporary path is not owner-controlled")
+        raise CacheInputError("registry temporary path is already present")
+    descriptor: int | None = None
+    temporary_identity: tuple[int, int] | None = None
     try:
-        descriptor = os.open(temporary_registry, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            descriptor = os.open(temporary_registry, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError as error:
+            raise CacheInputError("registry temporary path is already present") from error
+        stat_result = os.fstat(descriptor)
+        temporary_identity = (stat_result.st_dev, stat_result.st_ino)
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            descriptor = None
             stream.write(stable_json({"schema": SCHEMA, "runs": records}) + "\n")
             stream.flush()
             os.fsync(stream.fileno())
+        current = temporary_registry.lstat()
+        if (current.st_dev, current.st_ino) != temporary_identity:
+            raise CacheInputError("registry temporary identity changed")
         os.replace(temporary_registry, registry)
     finally:
-        temporary_registry.unlink(missing_ok=True)
+        if descriptor is not None:
+            os.close(descriptor)
+        if temporary_identity is not None and temporary_registry.exists():
+            try:
+                current = temporary_registry.lstat()
+                if (current.st_dev, current.st_ino) == temporary_identity:
+                    temporary_registry.unlink()
+            except OSError:
+                pass
 
 
 def recover_registry_temps(root: Path) -> int:

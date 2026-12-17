@@ -65,12 +65,12 @@ def remove_materialize_temps(root: Path, key: str, destination: Path) -> int:
         info = sibling.lstat()
         if {"dev": info.st_dev, "ino": info.st_ino, "mode": info.st_mode & 0o7777} != expected_identity:
             raise CacheInputError("materialize temporary ownership changed")
-        marker.unlink()
-        removed += 1
         sibling = child.with_name(candidate)
         if sibling.is_dir() and not sibling.is_symlink():
             shutil.rmtree(sibling)
             removed += 1
+        marker.unlink()
+        removed += 1
     return removed
 
 
@@ -109,10 +109,10 @@ def cleanup_registered_materialize(root: Path) -> int:
                 expected_marker = {"schema": SCHEMA, "kind": "materialize", "root": str(root.resolve()), "key": key, "destination": str(destination.resolve())}
                 if marker_identity != expected_marker:
                     raise CacheInputError("materialize temporary marker ownership cannot be proven")
-                if sidecar.is_file():
-                    sidecar.unlink()
                 if temporary.is_dir():
                     shutil.rmtree(temporary)
+                if sidecar.is_file():
+                    sidecar.unlink()
                 removed += 1
             elif temporary.exists() or sidecar.exists():
                 raise CacheInputError("materialize temporary ownership paths are invalid")
