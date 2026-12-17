@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import cache_materialize
+from cache_retention_journal import reserve
 from cache_types import CacheInputError
 from reference_cache_test_support import ReferenceCacheTestCase
 
@@ -35,17 +36,27 @@ class ReferenceCachePublishMaterializeSafetyTests(ReferenceCacheTestCase):
         original = cache_materialize.update_materialize_registry
 
         def replace_registry(root: Path, key: str, path: Path, *, remove: bool,
-                             temporary: Path | None = None, sidecar: Path | None = None) -> None:
+                             temporary: Path | None = None, sidecar: Path | None = None,
+                             temporary_identity: dict[str, int] | None = None) -> None:
             nonlocal published
             if remove:
                 published = destination.is_dir()
                 self.assertTrue(registry.is_file())
                 registry.unlink()
                 registry.mkdir()
-            original(root, key, path, remove=remove, temporary=temporary, sidecar=sidecar)
+            original(root, key, path, remove=remove, temporary=temporary, sidecar=sidecar,
+                     temporary_identity=temporary_identity)
 
         with patch.object(cache_materialize, "update_materialize_registry", replace_registry):
             with self.assertRaises(CacheInputError):
                 cache_materialize.materialize(self.root, operation)
         self.assertTrue(published, "registry failure did not occur after publication")
         self.assertFalse(destination.exists())
+
+    def test_publish_replacement_clears_old_retention_journal(self) -> None:
+        self.assertEqual(self.run_owner([self.publish_operation()]).returncode, 0)
+        (self.root / self.key / "a.png").write_bytes(b"corrupt")
+        reserve(self.root, [self.root / self.key])
+        result = self.run_owner([self.publish_operation()])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.root / ".reference-cache-retention.json").exists())

@@ -36,6 +36,11 @@ def remove_materialize_temps(root: Path, key: str, destination: Path) -> int:
     prefix = f".{destination.name}.cache-"
     suffix = re.compile(r"^[0-9]+-[A-Za-z0-9_-]+$")
     removed = 0
+    if not destination.parent.exists():
+        if destination.parent.is_symlink():
+            reject_destination_ancestors(destination.parent)
+        return 0
+    records = read_materialize_registry(root)
     for child in sorted(destination.parent.iterdir(), key=lambda item: not item.name.endswith(".marker")):
         if not child.name.startswith(prefix) or child.is_symlink():
             continue
@@ -52,6 +57,14 @@ def remove_materialize_temps(root: Path, key: str, destination: Path) -> int:
         expected = {"schema": SCHEMA, "kind": "materialize", "root": str(root.resolve()), "key": key, "destination": str(destination.resolve())}
         if identity != expected:
             continue
+        sibling = child.with_name(candidate)
+        row = next((item for item in records if item.get("key") == key and item.get("destination") == str(destination.resolve()) and item.get("temporary") == str(sibling.resolve())), None)
+        expected_identity = row.get("temporaryIdentity") if row is not None else None
+        if not isinstance(expected_identity, dict) or any(type(expected_identity.get(field)) is not int for field in ("dev", "ino", "mode")):
+            raise CacheInputError("materialize temporary ownership cannot be proven")
+        info = sibling.lstat()
+        if {"dev": info.st_dev, "ino": info.st_ino, "mode": info.st_mode & 0o7777} != expected_identity:
+            raise CacheInputError("materialize temporary ownership changed")
         marker.unlink()
         removed += 1
         sibling = child.with_name(candidate)
@@ -76,12 +89,33 @@ def cleanup_registered_materialize(root: Path) -> int:
         temporary_value, sidecar_value = row.get("temporary"), row.get("sidecar")
         if isinstance(temporary_value, str) and isinstance(sidecar_value, str):
             temporary, sidecar = Path(temporary_value), Path(sidecar_value)
+            if not temporary.exists() and not temporary.is_symlink() and not sidecar.exists() and not sidecar.is_symlink():
+                update_materialize_registry(root, key, destination, remove=True)
+                continue
+            expected_identity = row.get("temporaryIdentity")
+            if expected_identity is None:
+                continue
+            if not isinstance(expected_identity, dict) or any(type(expected_identity.get(field)) is not int for field in ("dev", "ino", "mode")):
+                raise CacheInputError("materialize temporary ownership cannot be proven")
+            try:
+                info = temporary.lstat()
+                current_identity = {"dev": info.st_dev, "ino": info.st_ino, "mode": info.st_mode & 0o7777}
+            except FileNotFoundError:
+                current_identity = None
+            if current_identity is not None and current_identity != expected_identity:
+                raise CacheInputError("materialize temporary ownership changed")
             if temporary.parent == destination.parent and sidecar == temporary.with_name(temporary.name + ".marker") and not temporary.is_symlink() and not sidecar.is_symlink():
+                marker_identity = json.loads(sidecar.read_text(encoding="utf-8")) if sidecar.is_file() else None
+                expected_marker = {"schema": SCHEMA, "kind": "materialize", "root": str(root.resolve()), "key": key, "destination": str(destination.resolve())}
+                if marker_identity != expected_marker:
+                    raise CacheInputError("materialize temporary marker ownership cannot be proven")
                 if sidecar.is_file():
                     sidecar.unlink()
                 if temporary.is_dir():
                     shutil.rmtree(temporary)
                 removed += 1
+            elif temporary.exists() or sidecar.exists():
+                raise CacheInputError("materialize temporary ownership paths are invalid")
         removed += remove_materialize_temps(root, key, destination)
         update_materialize_registry(root, key, destination, remove=True)
     return removed
@@ -119,6 +153,13 @@ def materialize(root: Path, operation: dict[str, Any]) -> bool:
     update_materialize_registry(root, key, destination, remove=False)
     def register(temporary: Path, marker: Path) -> None:
         update_materialize_registry(root, key, destination, remove=False, temporary=temporary, sidecar=marker)
+    def register_identity(temporary: Path, _marker: Path) -> None:
+        info = temporary.lstat()
+        update_materialize_registry(
+            root, key, destination, remove=False,
+            temporary=temporary, sidecar=temporary.with_name(temporary.name + ".marker"),
+            temporary_identity={"dev": info.st_dev, "ino": info.st_ino, "mode": info.st_mode & 0o7777},
+        )
     temporary, marker = create_owned_temp(
         destination.parent,
         f".{destination.name}.cache-{os.getpid()}-",
@@ -130,6 +171,7 @@ def materialize(root: Path, operation: dict[str, Any]) -> bool:
             "destination": str(destination.resolve()),
         },
         register,
+        register_identity,
     )
     published = False
     try:

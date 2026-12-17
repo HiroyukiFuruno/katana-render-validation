@@ -12,6 +12,7 @@ from typing import Callable
 from cache_types import CHUNK, COMPLETE, SCHEMA, CacheInputError, stable_json
 from cache_entry import parse_entry, read_entry
 from cache_retention import protected_cache_keys
+from cache_retention_journal import read_pending, write_pending
 from cache_types import input_key, require_key, require_name
 from cache_validation import require_regular, safe_entry_directory
 
@@ -37,8 +38,10 @@ def create_owned_temp(
     prefix: str,
     identity: dict[str, str],
     before_create: Callable[[Path, Path], None] | None = None,
+    after_create: Callable[[Path, Path], None] | None = None,
 ) -> tuple[Path, Path]:
     marker: Path | None = None
+    temporary: Path | None = None
     try:
         for _ in range(100):
             token = next(tempfile._get_candidate_names())
@@ -57,10 +60,14 @@ def create_owned_temp(
             stream.flush()
             os.fsync(stream.fileno())
         temporary.mkdir(mode=0o700)
+        if after_create is not None:
+            after_create(temporary, marker)
         return temporary, marker
     except BaseException:
         if marker is not None:
             marker.unlink(missing_ok=True)
+        if temporary is not None and temporary.exists():
+            shutil.rmtree(temporary, ignore_errors=True)
         raise
 
 
@@ -105,6 +112,10 @@ def publish(root: Path, operation: dict[str, object]) -> bool:
                 raise CacheInputError("existing cache entry ownership does not match publish inputs")
         except (CacheInputError, OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
             raise CacheInputError("existing cache entry ownership cannot be proven") from error
+        pending = read_pending(root)
+        if key in pending:
+            pending.pop(key)
+            write_pending(root, pending)
         shutil.rmtree(directory)
     temporary, marker = create_owned_temp(
         root,

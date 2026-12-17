@@ -27,6 +27,12 @@ def read_materialize_registry(root: Path) -> list[dict[str, object]]:
             for field in ("root", "key", "destination")
         ) or row["root"] != str(root.resolve()) or KEY_RE.fullmatch(row["key"]) is None or not Path(row["destination"]).is_absolute():
             raise CacheInputError("materialize registry contains an invalid run")
+        temporary_identity = row.get("temporaryIdentity")
+        if temporary_identity is not None and (
+            not isinstance(temporary_identity, dict)
+            or any(type(temporary_identity.get(field)) is not int for field in ("dev", "ino", "mode"))
+        ):
+            raise CacheInputError("materialize registry contains an invalid temporary identity")
     return records
 
 
@@ -38,6 +44,7 @@ def update_materialize_registry(
     remove: bool,
     temporary: Path | None = None,
     sidecar: Path | None = None,
+    temporary_identity: dict[str, int] | None = None,
 ) -> None:
     registry, records = root / MATERIALIZE_REGISTRY, read_materialize_registry(root)
     identity = {"root": str(root.resolve()), "key": key, "destination": str(destination.resolve())}
@@ -45,7 +52,9 @@ def update_materialize_registry(
     if not remove:
         row = {**identity}
         if temporary is not None and sidecar is not None:
-            row.update({"temporary": str(temporary), "sidecar": str(sidecar)})
+            row.update({"temporary": str(temporary.resolve()), "sidecar": str(sidecar.resolve())})
+        if temporary_identity is not None:
+            row["temporaryIdentity"] = temporary_identity
         records.append(row)
     temporary_registry = root / REGISTRY_TEMP
     if temporary_registry.exists() or temporary_registry.is_symlink():

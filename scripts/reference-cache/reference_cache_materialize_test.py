@@ -77,6 +77,59 @@ class ReferenceCacheMaterializeTests(ReferenceCacheTestCase):
         self.assertTrue(registry.is_symlink())
         self.assertEqual(target.read_bytes(), original)
 
+    def test_recover_rejects_replaced_registered_temporary(self) -> None:
+        self.assertEqual(self.run_owner([self.publish_operation()]).returncode, 0)
+        destination = Path(self.temp.name) / "materialized"
+        temporary = destination.parent / ".materialized.cache-1-token"
+        temporary.mkdir()
+        original_identity = temporary.stat()
+        temporary.rmdir()
+        temporary.mkdir()
+        marker = temporary.with_name(temporary.name + ".marker")
+        marker.write_text(json.dumps({"schema": "katana-reference-cache-entry-v1", "kind": "materialize", "root": str(self.root.resolve()), "key": self.key, "destination": str(destination.resolve())}))
+        (self.root / ".materialize-runs.json").write_text(json.dumps({"schema": "katana-reference-cache-entry-v1", "runs": [{"root": str(self.root.resolve()), "key": self.key, "destination": str(destination.resolve()), "temporary": str(temporary.resolve()), "sidecar": str(marker.resolve()), "temporaryIdentity": {"dev": original_identity.st_dev, "ino": original_identity.st_ino, "mode": original_identity.st_mode & 0o7777}}]}))
+        result = self.run_owner([{"op": "recover"}])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(temporary.is_dir())
+        self.assertTrue(marker.is_file())
+
+    def test_recover_clears_record_when_destination_parent_is_gone(self) -> None:
+        destination = Path(self.temp.name) / "gone" / "materialized"
+        registry = self.root / ".materialize-runs.json"
+        self.assertEqual(self.run_owner([{"op": "key", "inputs": self.inputs}]).returncode, 0)
+        registry.write_text(json.dumps({"schema": "katana-reference-cache-entry-v1", "runs": [{"root": str(self.root.resolve()), "key": self.key, "destination": str(destination.resolve())}]}))
+        result = self.run_owner([{"op": "recover"}])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(registry.read_text())["runs"], [])
+
+    def test_retry_recovers_marker_created_before_temporary(self) -> None:
+        self.assertEqual(self.run_owner([self.publish_operation()]).returncode, 0)
+        destination = Path(self.temp.name) / "marker-only"
+        temporary = destination.parent / ".marker-only.cache-1-token"
+        marker = temporary.with_name(temporary.name + ".marker")
+        marker.write_text(json.dumps({"schema": "katana-reference-cache-entry-v1", "kind": "materialize", "root": str(self.root.resolve()), "key": self.key, "destination": str(destination.resolve())}))
+        (self.root / ".materialize-runs.json").write_text(json.dumps({"schema": "katana-reference-cache-entry-v1", "runs": [{"root": str(self.root.resolve()), "key": self.key, "destination": str(destination.resolve()), "temporary": str(temporary.resolve()), "sidecar": str(marker.resolve())}]}))
+        self.assertEqual(self.run_owner([{"op": "recover"}]).returncode, 0)
+        self.assertTrue(marker.is_file())
+        result = self.run_owner([{"op": "materialize", "key": self.key, "inputs": self.inputs, "expectedFiles": ["a.png"], "destination": str(destination)}])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(marker.is_file())
+
+    def test_retry_recovers_temporary_before_identity_record(self) -> None:
+        self.assertEqual(self.run_owner([self.publish_operation()]).returncode, 0)
+        destination = Path(self.temp.name) / "temporary-only"
+        temporary = destination.parent / ".temporary-only.cache-1-token"
+        temporary.mkdir()
+        marker = temporary.with_name(temporary.name + ".marker")
+        marker.write_text(json.dumps({"schema": "katana-reference-cache-entry-v1", "kind": "materialize", "root": str(self.root.resolve()), "key": self.key, "destination": str(destination.resolve())}))
+        (self.root / ".materialize-runs.json").write_text(json.dumps({"schema": "katana-reference-cache-entry-v1", "runs": [{"root": str(self.root.resolve()), "key": self.key, "destination": str(destination.resolve()), "temporary": str(temporary.resolve()), "sidecar": str(marker.resolve())}]}))
+        self.assertEqual(self.run_owner([{"op": "recover"}]).returncode, 0)
+        self.assertTrue(temporary.is_dir())
+        result = self.run_owner([{"op": "materialize", "key": self.key, "inputs": self.inputs, "expectedFiles": ["a.png"], "destination": str(destination)}])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(temporary.is_dir())
+        self.assertTrue(marker.is_file())
+
     def test_recover_rejects_registry_symlink_and_preserves_target(self) -> None:
         self.assertEqual(self.run_owner([self.publish_operation()]).returncode, 0)
         registry = self.root / ".materialize-runs.json"

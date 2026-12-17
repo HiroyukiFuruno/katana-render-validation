@@ -35,7 +35,9 @@ class ReferenceCacheProcessTests(ReferenceCacheTestCase):
         temp_path = None
         while time.monotonic() < deadline:
             found = list(destination.parent.glob(f".{destination.name}.cache-*"))
-            if found:
+            registry = self.root / ".materialize-runs.json"
+            has_identity = registry.is_file() and "temporaryIdentity" in registry.read_text()
+            if found and has_identity:
                 temp_path = found[0]
                 break
             time.sleep(0.01)
