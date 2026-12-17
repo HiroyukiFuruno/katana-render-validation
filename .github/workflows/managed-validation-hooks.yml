@@ -27,8 +27,44 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.13'
+          python-version: '3.15.3'
+      - name: Test source length check
+        run: python3 -B -m unittest discover -s scripts/source-quality -p 'file_length_test.py' -v
+      - name: Check changed source lengths
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BASE: ${{ github.event.before }}
+        run: |
+          base="${PR_BASE:-$PUSH_BASE}"
+          if [ -z "$base" ] || [ "$base" = 0000000000000000000000000000000000000000 ]; then
+            python3 -B scripts/source-quality/file_length.py --mode full
+          else
+            python3 -B scripts/source-quality/file_length.py --mode changed --base "$base"
+          fi
       - name: Verify output retention and command locks
         run: python3 -B -m unittest discover -s scripts/hooks -p '*_test.py' -v
+      - name: Verify reference-cache owner
+        run: python3 -B -m unittest discover -s scripts/reference-cache -p 'reference_cache_test.py' -v
+      - name: Verify reference-cache safety
+        run: python3 -B -m unittest discover -s scripts/reference-cache -p 'reference_cache_safety_regression_test.py' -v
+      - name: Verify reference-cache retention safety
+        run: python3 -B -m unittest discover -s scripts/reference-cache -p 'reference_cache_retention_safety_test.py' -v
+      - name: Verify reference-cache publication safety
+        run: python3 -B -m unittest discover -s scripts/reference-cache -p 'reference_cache_publish_materialize_safety_test.py' -v
+      - name: Verify reference-cache prune safety
+        run: python3 -B -m unittest discover -s scripts/reference-cache -p 'reference_cache_prune_slot_safety_test.py' -v
+      - name: Verify interrupted reference-cache pruning
+        run: python3 -B -m unittest discover -s scripts/reference-cache -p 'reference_cache_prune_safety_regression_test.py' -v
+      - name: Verify reference-cache root safety
+        run: python3 -B -m unittest discover -s scripts/reference-cache -p 'reference_cache_root_safety_test.py' -v
+      - name: Verify reference-cache registry validation
+        run: python3 -B -m unittest discover -s scripts/reference-cache -p 'reference_cache_journal_validation_test.py' -v
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.5'
+      - run: bun install --frozen-lockfile
+      - name: Verify reference-cache adapter
+        run: bun test --path-ignore-patterns 'tmp/**' ./scripts/reference-cache/official-reference-cache_test.ts
