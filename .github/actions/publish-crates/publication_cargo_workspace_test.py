@@ -7,11 +7,20 @@ import tempfile
 import unittest
 
 from publication_workspace import cargo_metadata, resolve_packages
+from publication_contract import PublicationError
 from publication_resolution import verify_owner_registry_dependencies
 
 
 class CargoWorkspaceTest(unittest.TestCase):
-    def _verify(self, section: str, *, custom: bool = False, renamed: bool = False) -> None:
+    def _verify(
+        self,
+        section: str,
+        *,
+        custom: bool = False,
+        renamed: bool = False,
+        inherited: bool = False,
+        workspace_version: str = "=0.4.43",
+    ) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             names = ["katana-svg-engine", "katana-diagram-bridge"]
@@ -29,9 +38,28 @@ class CargoWorkspaceTest(unittest.TestCase):
                 stream.write('[workspace]\nmembers = ["bridge"]\n')
                 if custom:
                     stream.write('[lib]\nname = "other_lib"\n')
-            dependency = 'engine-alias = { package = "katana-svg-engine", ' if renamed else 'katana-svg-engine = { '
+                if inherited:
+                    workspace_name = "engine-alias" if renamed else "katana-svg-engine"
+                    workspace_package = (
+                        ', package = "katana-svg-engine"' if renamed else ""
+                    )
+                    stream.write(
+                        f'[workspace.dependencies]\n{workspace_name} = {{ path = "."{workspace_package}, '
+                        f'version = "{workspace_version}" }}\n'
+                    )
+            if inherited:
+                dependency = (
+                    'engine-alias = { workspace = true }'
+                    if renamed
+                    else 'katana-svg-engine = { workspace = true }'
+                )
+            else:
+                dependency = 'engine-alias = { package = "katana-svg-engine", ' if renamed else 'katana-svg-engine = { '
             with (root / "bridge/Cargo.toml").open("a", encoding="utf-8") as stream:
-                stream.write(f'[{section}]\n' + dependency + 'path = "..", version = "0.4.43" }\n')
+                stream.write(f'[{section}]\n' + dependency)
+                if not inherited:
+                    stream.write('path = "..", version = "0.4.43" }')
+                stream.write("\n")
             subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=root, check=True)
             packages = resolve_packages(root, cargo_metadata(root), names, manifests, owner_workspace=True)
             verify_owner_registry_dependencies(root, packages)
@@ -47,3 +75,18 @@ class CargoWorkspaceTest(unittest.TestCase):
 
     def test_dependency_rename_precedes_library_target(self) -> None:
         self._verify("dependencies", custom=True, renamed=True)
+
+    def test_workspace_dependency_inherits_exact_path_version(self) -> None:
+        self._verify("dependencies", inherited=True)
+
+    def test_workspace_dependency_inherits_renamed_target_dev_compatible_version(self) -> None:
+        self._verify(
+            'target.\'cfg(target_os="macos")\'.dev-dependencies',
+            inherited=True,
+            renamed=True,
+            workspace_version="0.4.43",
+        )
+
+    def test_workspace_dependency_rejects_lower_bound_version(self) -> None:
+        with self.assertRaisesRegex(PublicationError, "external git/path dependency"):
+            self._verify("dependencies", inherited=True, workspace_version="^0.4.25")
