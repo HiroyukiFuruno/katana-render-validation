@@ -90,3 +90,13 @@ class CargoWorkspaceTest(unittest.TestCase):
     def test_workspace_dependency_rejects_lower_bound_version(self) -> None:
         with self.assertRaisesRegex(PublicationError, "external git/path dependency"):
             self._verify("dependencies", inherited=True, workspace_version="^0.4.25")
+
+    def test_legacy_dev_dependency_section(self) -> None:
+        self._verify("dev_dependencies", inherited=True)
+
+    def test_legacy_target_build_dependency_section(self) -> None:
+        self._verify("target.'cfg( unix )'.build_dependencies", renamed=True)
+
+    def test_legacy_section_rejects_incorrect_lower_bound(self) -> None:
+        with self.assertRaisesRegex(PublicationError, "external git/path dependency"):
+            self._verify("build_dependencies", inherited=True, workspace_version="0.4.25")

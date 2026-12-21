@@ -84,7 +84,9 @@ def verify_manifest_edges(
     for target, table in tables:
         dependency_table = _object(table, "invalid manifest dependency table")
         for section_name, kind in (("dependencies", None), ("dev-dependencies", "dev"), ("build-dependencies", "build")):
-            section = _object(dependency_table.get(section_name, {}), f"invalid {section_name} for {package_name}")
+            # 旧editionでは Cargo は下線表記も読み、両方ある場合はハイフン表記を優先する。
+            key = section_name if section_name in dependency_table else section_name.replace("-", "_")
+            section = _object(dependency_table.get(key, {}), f"invalid {key} for {package_name}")
             for dependency, specification in section.items():
                 if not isinstance(specification, dict):
                     continue
