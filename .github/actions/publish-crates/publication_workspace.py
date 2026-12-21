@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 import subprocess
 import tomllib
@@ -48,6 +49,13 @@ PathEdge = tuple[str, str | None, str | None, Path, str, str]
 Predecessors = dict[Path, tuple[str, str]]
 
 
+def _target_condition(value: str | None) -> str | None:
+    # Cargo が変換する cfg の空白だけを除き、引用符内の値は保持する。
+    if value is None or not value.startswith("cfg("):
+        return value
+    return re.sub(r'"(?:\\.|[^"\\])*"|\s+', lambda m: m[0] if m[0].startswith('"') else "", value)
+
+
 def _path_edge(
     path: Path, name: str, alias: str, kind: str | None, target: str | None,
     requirement: Any, predecessors: Predecessors, error: str, *, manifest: bool,
@@ -61,7 +69,7 @@ def _path_edge(
         requirement = f"^{version}"
     if requirement not in (f"={version}", f"^{version}"):
         raise PublicationError(error)
-    return alias, kind, target, root, name, requirement
+    return alias, kind, _target_condition(target), root, name, requirement
 
 
 def _metadata_paths(package: dict[str, Any], predecessors: Predecessors) -> list[PathEdge]:

@@ -35,6 +35,24 @@ def _resolved_owner_dependencies(
             bindings.setdefault(key, set()).add(identity)
     return bindings
 
+
+def _owner_alias(declaration: dict[str, Any], predecessor: dict[str, Any] | None) -> str:
+    alias = declaration.get("rename")
+    if alias is None and predecessor is not None:
+        # Cargo の解決グラフは依存名を明示しなかった場合だけライブラリのターゲット名を使う。
+        libraries = [
+            target["name"] for target in predecessor.get("targets", [])
+            if set(target["kind"]) & {"lib", "rlib", "dylib", "staticlib", "cdylib", "proc-macro"}
+        ]
+        if len(libraries) == 1:
+            alias = libraries[0]
+    if alias is None:
+        alias = declaration["name"]
+    if not isinstance(alias, str) or not alias:
+        raise PublicationError(f"invalid Cargo alias for {declaration['name']}")
+    return alias.replace("-", "_")
+
+
 def _verify_predecessor(
     entry: dict[str, Any] | None, declaration: dict[str, Any], predecessors: dict[str, dict[str, Any]],
 ) -> None:
@@ -70,10 +88,8 @@ def verify_owner_registry_dependencies(workspace: Path, packages: list[dict[str,
                 continue
             if not local and declaration.get("source") != CRATES_IO_SOURCE:
                 raise PublicationError(f"owner dependency must use crates.io: {name}")
-            alias = declaration.get("rename") or name
-            if not isinstance(alias, str):
-                raise PublicationError(f"invalid Cargo alias for {name}")
-            key = (alias.replace("-", "_"), declaration.get("kind"), declaration.get("target"))
+            alias = _owner_alias(declaration, predecessors.get(name) if local else None)
+            key = (alias, declaration.get("kind"), declaration.get("target"))
             identities = bindings.get(key, set())
             if len(identities) != 1:
                 raise PublicationError(f"Cargo dependency has no unique locked resolution: {name}")
