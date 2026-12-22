@@ -10,6 +10,7 @@ from plan import NATIVE, VERIFIED_WORKFLOWS, check_workflow, plan_for
 from receipt import body
 from receipt_test import comment, payload
 from verify import event_request, reusable
+from workflow_fallback_test import EXPECTED_RUNNER, EXPECTED_TESTS
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -124,9 +125,9 @@ class Verification(unittest.TestCase):
             text = raw.decode()
             self.assertIn("needs: verify-mac", text)
             self.assertIn("steps.local.outcome == 'success'", text)
-            self.assertIn("needs.verify-mac.outputs.reuse == 'true' && 'ubuntu-latest' || matrix.os", text)
+            self.assertIn(EXPECTED_RUNNER, text)
             self.assertIn("platform: macOS arm64", text)
-            self.assertIn("matrix.platform != 'macOS arm64' || needs.verify-mac.outputs.reuse != 'true'", text)
+            self.assertIn(EXPECTED_TESTS, text)
             self.assertIn("os: macos-latest", text)
             commands = plan_for(REPO, path, base=BASE).commands
             self.assertTrue(commands)

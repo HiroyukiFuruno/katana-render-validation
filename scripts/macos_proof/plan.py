@@ -13,21 +13,21 @@ from consumer_workflow import REVIEWED
 # 手順の変更時には、ローカルの検査内容が引き続き全ステップを満たすか確認する。
 VERIFIED_WORKFLOWS = {
     ("katana-render-validation", "managed-validation-hooks"):
-        "d43466c2db7ed491c85ff6477ccdb8e71d892829fe80be31e260db2262412d7f",
+        "448b0d629f4eadef8e01abb7e7bc4bee635ec07019f3dfced7274ce08daae97f",
     ("katana-render-validation", "runtime-unused"):
-        "064c0231b10a7708fcb29a6ee2779f581f20ccafc5cacfb88473af0cb42f4849",
+        "15a3b265842a427fc8ef4029c2851110be07231fa9b6bcd8237b64dd4ce61ab3",
     ("katana-render-validation", "cargo-capacity-guard"):
-        "1c20cd19fc5ad7ab1bc63e36dcf2037ef6e518320fc6521faaeec234d122f95f",
+        "4584b346ea9e1f8c24994a2d9e87dc5c4ab6b1284bc5ff0bac80e4bb2e0fe5d2",
     ("katana-render-validation", "native-coverage"):
-        "f6e1cea24a29a811c1e23b96f1a0180dd7b47ae3f83057c15981a117645a76ed",
+        "2b01d9cb17cb8825df7f5219197db4a4ba67f5d739627588922318ca56bc1fc5",
     ("katana-render-validation", "rust-facts"):
-        "6ee42bf3b4d4bae2bb15bf3e83620708cc392e0fb0e0b0b94072bdebe9c5af5d",
+        "aa7a616c13134967612672c2a172cd49da24a0e1a5c4b73907ba4e3e0eaf8cd6",
     ("katana-render-validation", "local-macos-evidence"):
-        "600395c28a5ddc367069924e81208013cdc7b805111f6bafe32f9ccd1dacca85",
+        "6da709e140c4654c7e94a3476394577e6775627342e07fdf2998dc761f3e73bb",
     ("katana-render-validation", "native-process-proof"):
-        "f4bc1fcac88aef4fb7d2a7e709e12df376eaf556a99b80d2176425bdd4426d6a",
+        "48f6a0676e82d976d594ef107cdc07c526cc178de6f24ffcc3a1add23e8c0794",
     ("katana-render-validation", "runtime-module-syntax"):
-        "b2786690f5973e099d6ff1dde9312aeaf573dc89012f0d689d8d0f14f1ea72a4",
+        "b6719e7669fe58496a8c3633241dd5443c3a2c88f2e3b5418e88fec12eea33cf",
 }
 
 
