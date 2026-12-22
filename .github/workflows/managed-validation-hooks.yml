@@ -11,10 +11,33 @@ permissions:
   contents: read
 
 jobs:
+  verify-mac:
+    if: github.event_name == 'push' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    outputs:
+      reuse: ${{ steps.local.outcome == 'success' && steps.local.outputs.reuse == 'true' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: source
+        continue-on-error: true
+        with:
+          persist-credentials: false
+      - id: local
+        if: steps.source.outcome == 'success'
+        continue-on-error: true
+        uses: ./.github/actions/macos-proof
+        with:
+          token: ${{ github.token }}
+
   hooks:
     name: Managed validation hooks (${{ matrix.platform }})
     if: github.event_name == 'push' || github.event.pull_request.draft == false
-    runs-on: ${{ matrix.os }}
+    needs: verify-mac
+    runs-on: ${{ matrix.platform == 'macOS arm64' && needs.verify-mac.outputs.reuse == 'true' && 'ubuntu-latest' || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
@@ -24,16 +47,28 @@ jobs:
           - os: macos-latest
             platform: macOS arm64
     steps:
+      - name: Confirm local Apple Silicon verification
+        if: matrix.platform == 'macOS arm64' && needs.verify-mac.outputs.reuse == 'true'
+        env:
+          VERIFIED: ${{ needs.verify-mac.outputs.reuse }}
+        run: test "$RUNNER_OS" = Linux && test "$VERIFIED" = true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: &run-tests matrix.platform != 'macOS arm64' || needs.verify-mac.outputs.reuse != 'true'
         with:
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: *run-tests
         with:
           python-version: '3.15.3'
       - name: Test source length check
+        if: *run-tests
         run: python3 -B -m unittest discover -s scripts/source-quality -p 'file_length_test.py' -v
+      - name: Verify local Apple Silicon evidence and hosted fallback
+        if: *run-tests
+        run: python3 -B -m unittest discover -s scripts/macos_proof -p '*_test.py' -v
       - name: Check changed source lengths
+        if: *run-tests
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PUSH_BASE: ${{ github.event.before }}
@@ -45,4 +80,5 @@ jobs:
             python3 -B scripts/source-quality/file_length.py --mode changed --base "$base"
           fi
       - name: Verify output retention and command locks
+        if: *run-tests
         run: python3 -B -m unittest discover -s scripts/hooks -p '*_test.py' -v

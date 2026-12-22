@@ -1,0 +1,18 @@
+name: Verify local Apple Silicon evidence
+description: Check an owner receipt on Linux before choosing the macOS test runner
+inputs:
+  token:
+    description: Read-only access to this repository and pull requests
+    required: true
+outputs:
+  reuse:
+    description: Set only after validating the entire registered command group
+    value: ${{ steps.proof.outputs.reuse }}
+runs:
+  using: composite
+  steps:
+    - id: proof
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+      run: python3 -EB "$GITHUB_ACTION_PATH/../../../scripts/macos_proof/verify.py"
