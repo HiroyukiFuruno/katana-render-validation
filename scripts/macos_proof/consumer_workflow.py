@@ -13,6 +13,10 @@ _ACTION = re.compile(
     rb"[a-f0-9]{40}$"
 )
 REVIEWED = {
+    ("katana-render-mathjax", "mathjax-validation"):
+        "831018469cb7d8771306866cf764c1eba8aa825c27c8fbed52ea4dddb05d8270",
+    ("katana-render-mermaid", "mermaid-rust-facts"):
+        "2fe6d4d3b34a66ad50acbb649099f3c72c180e5d377a252b53a1899b2efb60a2",
     ("katana-svg-engine", "svg-engine"):
         "60e775e5644721f6426426fc4a100edebe5c77e22fd149859d3ee231353cc0f9",
     ("katana-render-support", "runtime-support"):

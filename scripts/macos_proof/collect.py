@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -15,10 +16,11 @@ import tempfile
 import time
 
 from execution import run_commands
+from facts_workspace import facts_workspace
 from fixtures import validation_fixtures
 from github_api import Repository, Request
 from java_runtime import bind_java_home, java_runtime_identity
-from plan import Plan, check_workflow, plan_for
+from plan import FACTS, Plan, check_workflow, plan_for
 from receipt import accepted, body
 from test_counts import check_test_counts
 
@@ -94,8 +96,12 @@ def measure(plan: Plan, scope: dict, dest: Path, baseline: Path | None) -> dict:
                          Path(setup["KATANA_CAPACITY_BASELINE"]) / "scripts/build"]
                 setup.update(__CARGO_TEMPORARY_BUILD_DIR_NEW_LAYOUT_OPT_OUT="1", RUSTFLAGS="-D warnings",
                              PYTHONPATH=os.pathsep.join(map(str, paths)))
-            results = run_commands(root, dest, commands, env | setup)
-            check_test_counts(dest, commands)
+            # 両ownerのJustfileは出力先をソース直下に固定しているため、専用の検査領域に閉じ込める。
+            repo = scope["repo"].removeprefix("HiroyukiFuruno/")
+            isolated = FACTS.get(repo) == scope["workflow"]
+            with facts_workspace(root, scope["tree"]) if isolated else nullcontext(root) as work:
+                results = run_commands(work, dest, commands, env | setup | {"GITHUB_WORKSPACE": str(work)})
+                check_test_counts(dest, commands)
     for index, (name, _) in enumerate(commands):
         if name == "font-context":
             fonts = json.loads((dest / f"{index:03d}-{name}.stdout").read_bytes())

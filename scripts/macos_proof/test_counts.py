@@ -25,6 +25,8 @@ def _kind(argv: tuple[str, ...]) -> str | None:
             return "unittest"
     if argv == ("env", "KRR_PLANTUML_REQUIRE_FIXTURES=1", "just", "plantuml-test"):
         return "cargo"
+    if argv in {("just", "mathjax-owned-evidence-check"), ("just", "rust-facts-owner-check")}:
+        return "bun"
     if len(argv) >= 2 and argv[:2] == ("bun", "test"):
         return "bun"
     if len(argv) >= 2 and argv[:2] == ("cargo", "test"):
