@@ -9,22 +9,23 @@ import json
 import os
 from pathlib import Path
 import platform
-import shutil
 import subprocess
 import sys
 import tempfile
 import time
 
+import drawio_projection
 from browser_workspace import browser_workspace
 from execution import run_commands
 from facts_workspace import facts_workspace
 from fixtures import validation_fixtures
 from github_api import Repository, Request
-from java_runtime import bind_java_home, java_runtime_identity
+from java_runtime import bind_java_home
 from plan import BROWSER, FACTS, Plan, check_workflow, plan_for
 from receipt import accepted, body
 from score_receipt import scoring
 from test_counts import check_test_counts
+from tool_identity import tool_identity
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
 from local_review_lock import review_lock
@@ -41,31 +42,6 @@ def inspect_source(scope: dict) -> None:
         raise ValueError("require a clean checkout of the exact PR head")
     if hashlib.sha256(Path(scope["workflow"]).read_bytes()).hexdigest() != scope["workflow_sha256"]:
         raise ValueError("unexpected local workflow content")
-
-
-def tool_identity(plan: Plan, env: dict[str, str]) -> str:
-    observed = {}
-    for name, expected in plan.tools:
-        program = shutil.which(name, path=env["PATH"])
-        if not program:
-            raise ValueError("missing tool " + name)
-        command = [program, "-vV" if name == "rustc" else "--version"]
-        if name == "cargo-llvm-cov":
-            command.insert(1, "llvm-cov")
-        raw = subprocess.check_output(command, text=True, env=env, timeout=30)
-        actual = raw.split()[{"bun": 0, "node": 0, "magick": 2, "bash": 3}.get(name, 1)]
-        if not (actual.startswith(expected) if expected.endswith(".") else actual == expected):
-            raise ValueError("version mismatch for " + name)
-        if name == "rustc" and "host: aarch64-apple-darwin" not in raw.splitlines():
-            raise ValueError("Rust compiler is not native Apple Silicon")
-        if name == "java":
-            if "Temurin" not in raw:
-                raise ValueError("Temurin is required")
-            observed[name] = (raw, java_runtime_identity(env))
-            continue
-        with Path(program).open("rb") as src:
-            observed[name] = (raw, hashlib.file_digest(src, "sha256").hexdigest())
-    return hashlib.sha256(json.dumps(observed, sort_keys=True).encode()).hexdigest()
 
 
 def measure(plan: Plan, scope: dict, dest: Path, baseline: Path | None) -> dict:
@@ -111,6 +87,10 @@ def measure(plan: Plan, scope: dict, dest: Path, baseline: Path | None) -> dict:
                     from mermaid_score import scoring_workspace
                     work, local = stack.enter_context(scoring_workspace(root, scope, scratch, env))
                     setup.update(local)
+                elif drawio_projection.applies(scope):
+                    from drawio_plan import drawio_workspace, read_proof
+                    work, local = stack.enter_context(drawio_workspace(root, scope, dest))
+                    setup.update(local)
                 elif (repo, scope["workflow"]) == BROWSER:
                     work, browser = stack.enter_context(browser_workspace(root, scope, scratch))
                     setup.update(browser)
@@ -122,6 +102,8 @@ def measure(plan: Plan, scope: dict, dest: Path, baseline: Path | None) -> dict:
                 if is_score:
                     from mermaid_score import read_score
                     extra["score"] = read_score(dest, len(commands), scope["head"], setup["HTML_COMMIT"])
+                elif drawio_projection.applies(scope):
+                    extra["score"] = read_proof(dest, len(commands), scope["head"])
     for index, (name, _) in enumerate(commands):
         if name == "font-context":
             fonts = json.loads((dest / f"{index:03d}-{name}.stdout").read_bytes())

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 
+import drawio_projection
 from github_api import Repository, Request
 from plan import check_workflow, plan_for
 from receipt import matching_receipt
@@ -50,8 +51,9 @@ def reusable(request: Request, source: Repository, *, output: dict | None = None
     # レビューBotの投稿は検査対象外。証跡そのものは投稿IDも含め、両回とも同一でなければならない。
     if first != last or receipt != matching_receipt(confirmed, expected, int(time.time())):
         return False
-    if scoring(first):
-        projection = verified_score(source, first, receipt)
+    if scoring(first) or drawio_projection.applies(first):
+        verify = drawio_projection.verified if drawio_projection.applies(first) else verified_score
+        projection = verify(source, first, receipt)
         if output is not None:
             output["score"] = projection
     return True

@@ -38,7 +38,7 @@ REVIEWED = {
     ("katana-render-mathjax", "mathjax"):
         "a6f582e856c57ae82fcf14ecec819ba9fdbc62bd4a657259584598aa1cfb222c",
     ("katana-render-drawio", "drawio"):
-        "50fc87b16c53290c5b78d3019417e2ef0b25559162f703e0d1dc71c482e2fd0c",
+        "4855bb7e4936ebe7f8ff348c404d45cfeae091ae720eb410dda6fa0e7b329109",
     ("katana-render-plantuml", "plantuml"):
         "8ac5abe949ac495680948155b2de912dfae523c8118c9250fb761d27a70c2e54",
 }
