@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import nullcontext
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -15,12 +15,13 @@ import sys
 import tempfile
 import time
 
+from browser_workspace import browser_workspace
 from execution import run_commands
 from facts_workspace import facts_workspace
 from fixtures import validation_fixtures
 from github_api import Repository, Request
 from java_runtime import bind_java_home, java_runtime_identity
-from plan import FACTS, Plan, check_workflow, plan_for
+from plan import BROWSER, FACTS, Plan, check_workflow, plan_for
 from receipt import accepted, body
 from test_counts import check_test_counts
 
@@ -51,7 +52,7 @@ def tool_identity(plan: Plan, env: dict[str, str]) -> str:
         if name == "cargo-llvm-cov":
             command.insert(1, "llvm-cov")
         raw = subprocess.check_output(command, text=True, env=env, timeout=30)
-        actual = raw.split()[0 if name == "bun" else 1]
+        actual = raw.split()[{"bun": 0, "node": 0, "magick": 2}.get(name, 1)]
         if not (actual.startswith(expected) if expected.endswith(".") else actual == expected):
             raise ValueError("version mismatch for " + name)
         if name == "rustc" and "host: aarch64-apple-darwin" not in raw.splitlines():
@@ -98,8 +99,13 @@ def measure(plan: Plan, scope: dict, dest: Path, baseline: Path | None) -> dict:
                              PYTHONPATH=os.pathsep.join(map(str, paths)))
             # 両ownerのJustfileは出力先をソース直下に固定しているため、専用の検査領域に閉じ込める。
             repo = scope["repo"].removeprefix("HiroyukiFuruno/")
-            isolated = FACTS.get(repo) == scope["workflow"]
-            with facts_workspace(root, scope["tree"]) if isolated else nullcontext(root) as work:
+            with ExitStack() as stack:
+                work = root
+                if (repo, scope["workflow"]) == BROWSER:
+                    work, browser = stack.enter_context(browser_workspace(root, scope, scratch))
+                    setup.update(browser)
+                elif FACTS.get(repo) == scope["workflow"]:
+                    work = stack.enter_context(facts_workspace(root, scope["tree"]))
                 results = run_commands(work, dest, commands, env | setup | {"GITHUB_WORKSPACE": str(work)})
                 check_test_counts(dest, commands)
     for index, (name, _) in enumerate(commands):

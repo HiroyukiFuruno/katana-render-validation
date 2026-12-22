@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_counts import check_test_counts
+from test_counts import _kind, check_test_counts
 
 
 CAPACITY_GUARD_COMMAND = (
@@ -30,6 +30,11 @@ def write_outputs(dest: Path, stdout: str, stderr: str = "", name: str = "tests"
 
 
 class TestCounts(unittest.TestCase):
+    def test_mermaid_workflow_commands_have_strict_count_kinds(self) -> None:
+        self.assertEqual(_kind(("just", "source-lines-test")), "unittest")
+        self.assertEqual(_kind(("just", "macos-browser-contract-test")), "playwright")
+        self.assertEqual(_kind(("just", "mermaid-browser-geometry-test")), "playwright")
+
     def test_capacity_guard_requires_all_five_llvm_cases(self) -> None:
         commands = [("capacity-guard-tests", CAPACITY_GUARD_COMMAND)]
         with tempfile.TemporaryDirectory() as directory:
@@ -99,6 +104,21 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
             write_outputs(dest, "1 pass\n1 fail\n")
             with self.assertRaises(ValueError):
                 check_test_counts(dest, command(("bun", "test")))
+
+    def test_accepts_playwright_summary_with_ansi_and_singular_count(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            dest = Path(directory)
+            write_outputs(dest, "\x1b[32m1 passed (42ms)\x1b[0m\n")
+            check_test_counts(dest, command(("just", "macos-browser-contract-test")))
+
+    def test_rejects_playwright_zero_missing_failure_and_skip(self) -> None:
+        command_spec = command(("just", "mermaid-browser-geometry-test"))
+        with tempfile.TemporaryDirectory() as directory:
+            dest = Path(directory)
+            for output in ("", "0 passed (1ms)\n", "1 failed (1ms)\n", "1 skipped (1ms)\n"):
+                write_outputs(dest, output)
+                with self.assertRaises(ValueError):
+                    check_test_counts(dest, command_spec)
 
 
 if __name__ == "__main__":

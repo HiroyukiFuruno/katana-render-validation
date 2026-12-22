@@ -77,6 +77,9 @@ def _rust(repo: str) -> Plan:
     return Plan((fmt, *extra, clippy, tests), tools)
 
 
+BROWSER = ("katana-render-mermaid", ".github/workflows/mermaid-official-browser.yml")
+
+
 FACTS = {
     "katana-render-mathjax": ".github/workflows/mathjax-validation.yml",
     "katana-render-mermaid": ".github/workflows/mermaid-rust-facts.yml",
@@ -100,6 +103,9 @@ def plan_for(repository: str, workflow: str, *, base: str = "") -> Plan:
     repo = repository.removeprefix("HiroyukiFuruno/")
     if repository != "HiroyukiFuruno/" + repo:
         raise ValueError("unregistered repository")
+    if (repo, workflow) == BROWSER:
+        from browser_plan import browser_plan
+        return browser_plan(base)
     if repo in FACTS and FACTS[repo] == workflow:
         from facts_plan import facts_plan
         return facts_plan(repo)
