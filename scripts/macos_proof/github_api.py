@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 from binding import make_binding
 from consumer_workflow import verify_consumer
+from score_receipt import check_steps, scoring
 
 
 @dataclass(frozen=True)
@@ -98,5 +99,7 @@ class Repository:
         scope.update(workflow=request.workflow, workflow_sha256=hashlib.sha256(content).hexdigest())
         if self.name != "HiroyukiFuruno/katana-render-validation":
             verify_consumer(scope, content)
+            if scoring(scope):
+                check_steps(self, scope)
         rows = self.api(f"issues/{number}/comments?per_page=100", pages=True) if comments else []
         return scope, rows

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import hashlib
 import json
 from pathlib import Path
@@ -61,11 +62,13 @@ def _file_sha(path: Path) -> str:
     return digest.hexdigest()
 
 
-def run_commands(root: Path, output: Path, commands: list[tuple[str, tuple[str, ...]]], env: dict[str, str]) -> list[dict[str, object]]:
+def run_commands(root: Path, output: Path, commands: list[tuple[str, tuple[str, ...]]], env: dict[str, str],
+                 *, after_success: Callable[[str, dict[str, str]], None] | None = None) -> list[dict[str, object]]:
     """Execute commands through rtk proxy and return only successful public summaries."""
     prepared = _validate(root, output, commands)
     if not isinstance(env, dict) or any(not isinstance(k, str) or not isinstance(v, str) for k, v in env.items()):
         raise TypeError("env must contain only string keys and values")
+    env = dict(env)
     results: list[dict[str, object]] = []
     for name, argv, argv_path, stdout_path, stderr_path, record_path in prepared:
         started = time.monotonic_ns()
@@ -89,6 +92,8 @@ def run_commands(root: Path, output: Path, commands: list[tuple[str, tuple[str, 
         if exit_code != 0:
             raise subprocess.CalledProcessError(exit_code or 1, full_argv)
         results.append({"name": name, "exit": 0, "stdout": _file_sha(stdout_path), "stderr": _file_sha(stderr_path), "elapsed_ns": elapsed})
+        if after_success is not None:
+            after_success(name, env)
     manifest = output / "execution.json"
     with manifest.open("x", encoding="utf-8") as report:
         print(json.dumps({"commands": results}, ensure_ascii=True), file=report)

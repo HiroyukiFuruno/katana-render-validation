@@ -48,6 +48,22 @@ class ExecutionTests(unittest.TestCase):
         self.assertTrue((self.output / "000-check.stdout").is_file())
         self.assertTrue((self.output / "execution.json").is_file())
 
+    def test_environment_update_is_scoped_to_subsequent_commands(self):
+        env = {"PATH": "/usr/bin"}
+        observed = []
+
+        def change(name: str, child: dict[str, str]) -> None:
+            observed.append(name)
+            child["PATH"] = "/usr/bin:/bin"
+
+        with patch("execution.subprocess.Popen", return_value=Process()) as launched:
+            run_commands(self.root, self.output, [("a", ("true",)), ("b", ("true",))],
+                         env, after_success=change)
+        self.assertEqual([c.kwargs["env"]["PATH"] for c in launched.call_args_list],
+                         ["/usr/bin", "/usr/bin:/bin"])
+        self.assertEqual(observed, ["a", "b"])
+        self.assertEqual(env, {"PATH": "/usr/bin"})
+
     def test_rejects_duplicate_label_and_escape_before_launch(self) -> None:
         with patch("execution.subprocess.Popen") as run:
             with self.assertRaises(ValueError):

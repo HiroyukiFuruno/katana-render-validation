@@ -13,6 +13,8 @@ _ACTION = re.compile(
     rb"[a-f0-9]{40}$"
 )
 REVIEWED = {
+    ("katana-render-mermaid", "mermaid-full-scoring"):
+        "24d5a59fa431828f5a6e27e1482dd2d50f13455efa2caca271b9c1f74132ab89",
     ("katana-render-mermaid", "mermaid-official-browser"):
         "f608f5cdd119d9bd6b81f4b9c91bdaa2308e0266df19f90441ad6a40b0782c68",
     ("katana-render-mathjax", "mathjax-validation"):

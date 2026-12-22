@@ -12,6 +12,7 @@ import time
 from github_api import Repository, Request
 from plan import check_workflow, plan_for
 from receipt import matching_receipt
+from score_receipt import scoring, verified_score
 
 
 def event_request(env: dict[str, str], event: dict) -> Request:
@@ -37,7 +38,7 @@ def event_request(env: dict[str, str], event: dict) -> Request:
     raise ValueError("unsupported event")
 
 
-def reusable(request: Request, source: Repository) -> bool:
+def reusable(request: Request, source: Repository, *, output: dict | None = None) -> bool:
     plan = plan_for(request.repo, request.workflow, base=request.base)
     first, comments = source.read(request, comments=True)
     check_workflow(first)
@@ -47,20 +48,29 @@ def reusable(request: Request, source: Repository) -> bool:
         return False
     last, confirmed = source.read(request, comments=True)
     # レビューBotの投稿は検査対象外。証跡そのものは投稿IDも含め、両回とも同一でなければならない。
-    return first == last and receipt == matching_receipt(confirmed, expected, int(time.time()))
+    if first != last or receipt != matching_receipt(confirmed, expected, int(time.time())):
+        return False
+    if scoring(first):
+        projection = verified_score(source, first, receipt)
+        if output is not None:
+            output["score"] = projection
+    return True
 
 
 def main() -> int:
+    fields = {}
     try:
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
         request = event_request(dict(os.environ), event)
-        use = reusable(request, Repository(request.repo))
+        use = reusable(request, Repository(request.repo), output=fields)
     except (ValueError, TypeError, KeyError, OSError, subprocess.SubprocessError,
             AttributeError, OverflowError, RecursionError) as error:
         print("Local verification unavailable:", type(error).__name__, file=sys.stderr)
         use = False
     print("Verified Apple Silicon evidence" if use else "Run the hosted Apple Silicon checks")
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+        if use and "score" in fields:
+            print("score=" + fields["score"], file=output)
         print("reuse=" + str(use).lower(), file=output)
     return 0
 

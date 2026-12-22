@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import datetime, timezone
+from score_receipt import additional_fields
 
 MARKER = "<!-- katana-macos-proof:v1 -->"
 DAY = 24 * 60 * 60
@@ -73,7 +74,7 @@ def _validate_expected(value: object) -> dict[str, object]:
 
 def _validate_payload(value: object) -> dict[str, object]:
     payload = _object(value, "payload")
-    _keys(payload, PAYLOAD_KEYS, "payload")
+    _keys(payload, PAYLOAD_KEYS | additional_fields(payload), "payload")
     expected = _validate_expected({key: payload[key] for key in EXPECTED_KEYS})
     if payload["platform"] != "darwin-arm64":
         raise ValueError("platform must be darwin-arm64")
