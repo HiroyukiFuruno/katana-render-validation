@@ -19,6 +19,15 @@ def scope(content):
 
 
 class ConsumerWorkflows(unittest.TestCase):
+    def test_html_native_plan_covers_rust_only(self):
+        self.assertIn(("katana-render-html", "html-native"), REVIEWED)
+        plan = plan_for("HiroyukiFuruno/katana-render-html", ".github/workflows/html-native.yml")
+        self.assertEqual(plan.commands, (
+            ("format", ("cargo", "fmt", "--all", "--", "--check")),
+            ("clippy", ("cargo", "clippy", "--locked", "--all-targets", "--all-features", "--", "-D", "warnings")),
+            ("test", ("cargo", "test", "--locked", "--all-targets", "--all-features", "--", "--test-threads=1")),
+        ))
+
     def test_only_exact_action_commit_may_change_at_registration(self):
         cases = [b"", WORKFLOW.replace(b"a" * 40, b"main"), WORKFLOW + b"\n" + WORKFLOW,
                  WORKFLOW.replace(b"HiroyukiFuruno", b"another")]
