@@ -5,6 +5,9 @@ inputs:
     description: Read-only access to this repository and pull requests
     required: true
 outputs:
+  score:
+    description: Unchanged public projection for a verified Mermaid score
+    value: ${{ steps.proof.outputs.score }}
   reuse:
     description: Set only after validating the entire registered command group
     value: ${{ steps.proof.outputs.reuse }}

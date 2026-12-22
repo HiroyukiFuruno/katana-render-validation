@@ -77,6 +77,7 @@ def _rust(repo: str) -> Plan:
     return Plan((fmt, *extra, clippy, tests), tools)
 
 
+SCORE = ("katana-render-mermaid", ".github/workflows/mermaid-full-scoring.yml")
 BROWSER = ("katana-render-mermaid", ".github/workflows/mermaid-official-browser.yml")
 
 
@@ -103,6 +104,9 @@ def plan_for(repository: str, workflow: str, *, base: str = "") -> Plan:
     repo = repository.removeprefix("HiroyukiFuruno/")
     if repository != "HiroyukiFuruno/" + repo:
         raise ValueError("unregistered repository")
+    if (repo, workflow) == SCORE:
+        from mermaid_score import score_plan
+        return score_plan()
     if (repo, workflow) == BROWSER:
         from browser_plan import browser_plan
         return browser_plan(base)
