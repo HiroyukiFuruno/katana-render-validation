@@ -17,7 +17,7 @@ VERIFIED_WORKFLOWS = {
     ("katana-render-validation", "runtime-unused"):
         "064c0231b10a7708fcb29a6ee2779f581f20ccafc5cacfb88473af0cb42f4849",
     ("katana-render-validation", "cargo-capacity-guard"):
-        "200534045d7e0ee8f432e4a1c9fffcef4c0e7c44281fdeef28c107debfc86598",
+        "1c20cd19fc5ad7ab1bc63e36dcf2037ef6e518320fc6521faaeec234d122f95f",
     ("katana-render-validation", "native-coverage"):
         "f6e1cea24a29a811c1e23b96f1a0180dd7b47ae3f83057c15981a117645a76ed",
     ("katana-render-validation", "rust-facts"):

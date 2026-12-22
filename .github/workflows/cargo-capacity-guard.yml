@@ -82,6 +82,12 @@ jobs:
         with:
           toolchain: '1.100.1'
           components: clippy
+      - name: Prepare tools for the real LLVM ownership tests
+        if: runner.os == 'macOS'
+        run: |
+          cargo install cargo-sweep --locked
+          xcrun --find clang
+          xcrun --find dsymutil
       - name: Verify shared capacity and protected source contracts
         if: *run-tests
         env:

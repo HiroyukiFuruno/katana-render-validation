@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
@@ -61,6 +62,25 @@ def _counts(kind: str, text: str) -> tuple[int, int] | None:
     return passed + failed, failed
 
 
+def _require_llvm_cases(stderr: str, stdout: str) -> None:
+    # 実機でだけ動作する検査を、実装の完全名と突き合わせる。
+    root = Path(__file__).resolve().parents[1] / "build"
+    required = set()
+    for path in root.glob("cargo_capacity_guard_llvm_*_cases.py"):
+        for node in ast.parse(path.read_bytes()).body:
+            if not isinstance(node, ast.ClassDef):
+                continue
+            for method in node.body:
+                if isinstance(method, ast.FunctionDef) and method.name.startswith("test_"):
+                    full = f"{path.stem}.{node.name}.{method.name}"
+                    required.add(f"{method.name} ({full}) ... ok")
+    lines = (stderr + "\n" + stdout).splitlines()
+    if len(required) < 5 or any(lines.count(row) != 1 for row in required):
+        raise ValueError("missing or incomplete native LLVM tests")
+    if any(_UNITTEST_SKIPPED.search(row) for row in lines if row.startswith("OK (")):
+        raise ValueError("skipped capacity guard tests")
+
+
 def check_test_counts(dest: Path, commands: list[tuple[str, tuple[str, ...]]]) -> None:
     """Reject successful-looking evidence where an explicit test ran zero cases."""
     for index, (name, argv) in enumerate(commands):
@@ -81,3 +101,5 @@ def check_test_counts(dest: Path, commands: list[tuple[str, tuple[str, ...]]]) -
             raise ValueError(f"test failures in {name}")
         if executed == 0:
             raise ValueError(f"no tests executed in {name}")
+        if name == "capacity-guard-tests":
+            _require_llvm_cases(stderr, stdout)

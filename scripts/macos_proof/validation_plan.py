@@ -85,7 +85,7 @@ def validation_plan(stem: str, base: str) -> Plan:
     tools_by_workflow = {
         "managed-validation-hooks": (("python3", "3.15.3"),),
         "runtime-unused": (BUN,),
-        "cargo-capacity-guard": (*RUST, PYTHON_313),
+        "cargo-capacity-guard": (*RUST, PYTHON_313, ("cargo-sweep", "0.8.0")),
         "native-coverage": (*RUST, PYTHON_313, BUN, ("cargo-nextest", "0.9.148"), ("cargo-llvm-cov", "0.9.4")),
         "rust-facts": (*RUST, BUN, ("just", "1.59.0")),
         "local-macos-evidence": (PYTHON_313, BUN),
