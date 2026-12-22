@@ -8,6 +8,7 @@ import unittest
 import stat
 
 from cargo_capacity_guard import JsonObject, _selected_input_check
+from cargo_capacity_guard_build_script_fixture import BuildScriptWorkspace
 from cargo_capacity_guard_build_script_ownership import (
     BuildScriptOwnership, build_script_ownership, orphan_build_scripts, verify_orphan_build_scripts,
 )
@@ -15,38 +16,7 @@ from cargo_capacity_guard_lock import ProfileLocks, evict_artifacts
 from cargo_capacity_guard_test_flags import native_file_flags
 
 
-class BuildScriptOwnershipTests(unittest.TestCase):
-    def fixture(self, root: Path) -> tuple[Path, Path, JsonObject]:
-        target = root / "target"
-        directory = target / "debug/build/worker-0123456789abcdef"
-        directory.mkdir(parents=True)
-        (target / "debug/.fingerprint").mkdir()
-        for package in ("kdr-linter", "worker"):
-            base = root / "crates" / package
-            base.mkdir(parents=True)
-            (base / "Cargo.toml").write_text(f'[package]\nname="{package}"\nversion="0.1.0"\n')
-            (base / "build.rs").write_text("fn main() {}\n")
-        (root / "Cargo.toml").write_text('[workspace]\nmembers=["crates/*"]\n')
-        (root / "Cargo.lock").write_text("version = 4\n")
-        binary = directory / "build_script_build-0123456789abcdef"
-        binary.write_bytes(b"compiled script" * 2048)
-        (directory / "build-script-build").write_bytes(binary.read_bytes())
-        dep = binary.with_suffix(".d")
-        source = root / "crates/worker/build.rs"
-        dep.write_text(f"{dep}: {source}\n\n{binary}: {source}\n\n{source}:\n")
-        metadata: JsonObject = {
-            "target_directory": str(target), "build_directory": str(target),
-            "workspace_members": ["host", "worker"],
-            "packages": [
-                {"id": "host", "name": "kdr-linter", "manifest_path": str(root / "crates/kdr-linter/Cargo.toml"),
-                 "targets": [{"name": "mathjax_consumer_facts", "kind": ["bin"]}]},
-                {"id": "worker", "name": "worker", "manifest_path": str(root / "crates/worker/Cargo.toml"),
-                 "targets": [{"name": "worker", "kind": ["lib"]},
-                             {"name": "build-script-build", "kind": ["custom-build"], "src_path": str(source)}]},
-            ],
-            "resolve": {"nodes": [{"id": "host", "deps": []}, {"id": "worker", "deps": []}]},
-        }
-        return target, directory, metadata
+class BuildScriptOwnershipTests(BuildScriptWorkspace):
 
     def proof(self, root: Path, target: Path, metadata: JsonObject) -> BuildScriptOwnership:
         return build_script_ownership(root, target, metadata, _selected_input_check(root, metadata))
@@ -108,6 +78,16 @@ class BuildScriptOwnershipTests(unittest.TestCase):
             binary = directory / "build-script-build"
             identity = binary.stat().st_dev, binary.stat().st_ino
             self.assertEqual(self.candidates(self.proof(root, target, metadata), {identity}), 0)
+
+    def test_new_cargo_configuration_invalidates_proof(self) -> None:
+        with tempfile.TemporaryDirectory() as value:
+            root = Path(value).resolve()
+            target, _, metadata = self.fixture(root)
+            proof = self.proof(root, target, metadata)
+            self.assertEqual(self.candidates(proof), 1)
+            (self.cargo_home / "config.toml").write_text("[build]\njobs = 1\n")
+            with self.assertRaisesRegex(RuntimeError, "selected metadata inputs changed"):
+                self.candidates(proof)
 
     def test_source_input_drift_invalidates_proof(self) -> None:
         for mutation in ("source", "manifest", "Cargo.lock"):
