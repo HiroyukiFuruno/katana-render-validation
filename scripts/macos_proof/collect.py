@@ -17,6 +17,7 @@ import time
 from execution import run_commands
 from fixtures import validation_fixtures
 from github_api import Repository, Request
+from java_runtime import bind_java_home, java_runtime_identity
 from plan import Plan, check_workflow, plan_for
 from receipt import accepted, body
 from test_counts import check_test_counts
@@ -53,8 +54,11 @@ def tool_identity(plan: Plan, env: dict[str, str]) -> str:
             raise ValueError("version mismatch for " + name)
         if name == "rustc" and "host: aarch64-apple-darwin" not in raw.splitlines():
             raise ValueError("Rust compiler is not native Apple Silicon")
-        if name == "java" and "Temurin" not in raw:
-            raise ValueError("Temurin is required")
+        if name == "java":
+            if "Temurin" not in raw:
+                raise ValueError("Temurin is required")
+            observed[name] = (raw, java_runtime_identity(env))
+            continue
         with Path(program).open("rb") as src:
             observed[name] = (raw, hashlib.file_digest(src, "sha256").hexdigest())
     return hashlib.sha256(json.dumps(observed, sort_keys=True).encode()).hexdigest()
@@ -69,6 +73,8 @@ def measure(plan: Plan, scope: dict, dest: Path, baseline: Path | None) -> dict:
         raise ValueError("unsupported macOS version")
     env = {k: os.environ[k] for k in ("PATH", "HOME", "USER", "TMPDIR", "LANG") if k in os.environ}
     env.update(CI="true", PYTHONDONTWRITEBYTECODE="1")
+    if "java" in dict(plan.tools):
+        bind_java_home(env)
     expected = plan.expected(scope)
     inspect_source(scope)
     tools = tool_identity(plan, env)

@@ -40,7 +40,7 @@ def plantuml_plan() -> Plan:
             ("cli-svg", ("grep", "-q", "<svg", "__SCRATCH__/plantuml-sequence.svg")),
         ),
         (
-            ("java", "21."),
+            ("java", "25."),
             ("rustc", "1.100.1"),
             ("cargo", "1.100.1"),
             ("just", "1.59.0"),

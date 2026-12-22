@@ -38,7 +38,7 @@ class PlantUmlPlanTests(unittest.TestCase):
     def test_required_tool_versions_are_bound(self) -> None:
         self.assertEqual(
             plantuml_plan().tools,
-            (("java", "21."), ("rustc", "1.100.1"), ("cargo", "1.100.1"), ("just", "1.59.0")),
+            (("java", "25."), ("rustc", "1.100.1"), ("cargo", "1.100.1"), ("just", "1.59.0")),
         )
 
 
