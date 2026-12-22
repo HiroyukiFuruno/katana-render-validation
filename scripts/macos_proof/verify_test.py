@@ -48,6 +48,48 @@ class Verification(unittest.TestCase):
             read.side_effect = [(scope(), [owner]), ({**scope(), "tree": "0" * 40}, [owner])]
             self.assertFalse(reusable(REQUEST, repository))
 
+    def test_reuses_when_unrelated_comments_change_between_reads(self):
+        owner = endorsed()
+        owner["id"] = 101
+        first_unrelated = {
+            "id": 201,
+            "body": "review bot started",
+            "user": {"login": "review-bot", "type": "Bot"},
+        }
+        second_unrelated = {
+            "id": 201,
+            "body": "review bot finished",
+            "user": {"login": "review-bot", "type": "Bot"},
+        }
+        repository = Repository(REPO)
+        with patch("time.time", return_value=1200), patch.object(repository, "read") as read:
+            read.side_effect = [
+                (scope(), [first_unrelated, owner]),
+                (scope(), [owner, second_unrelated]),
+            ]
+            self.assertTrue(reusable(REQUEST, repository))
+
+    def test_rejects_target_evidence_replacement_edit_duplicate_or_loss(self):
+        owner = endorsed()
+        owner["id"] = 101
+        repository = Repository(REPO)
+        cases = []
+
+        replacement = dict(owner, id=102)
+        cases.append(("replacement", [replacement]))
+
+        edited = dict(owner, updated_at="1970-01-01T00:18:21Z")
+        cases.append(("edited", [edited]))
+
+        cases.append(("duplicate", [owner, replacement]))
+        cases.append(("missing", []))
+
+        for label, confirmed in cases:
+            with self.subTest(label=label), patch("time.time", return_value=1200), patch.object(
+                repository, "read", side_effect=[(scope(), [owner]), (scope(), confirmed)]
+            ):
+                self.assertFalse(reusable(REQUEST, repository))
+
     def test_changed_checks_or_expired_comment(self):
         owner = endorsed()
         repository = Repository(REPO)

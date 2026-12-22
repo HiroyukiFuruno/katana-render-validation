@@ -33,6 +33,7 @@ def payload() -> dict[str, object]:
 
 def comment() -> dict[str, object]:
     return {
+        "id": 101,
         "body": body(payload()), "user": {"login": "HiroyukiFuruno", "type": "User"},
         "author_association": "OWNER", "created_at": "1970-01-01T00:18:20Z",
         "updated_at": "1970-01-01T00:18:20Z",
@@ -54,14 +55,17 @@ class ReceiptTests(unittest.TestCase):
         edited["updated_at"] = "1970-01-01T00:18:21Z"
         self.assertFalse(accepted([edited], expected(), 1_100))
         self.assertFalse(accepted([comment(), comment()], expected(), 1_100))
+        self.assertFalse(accepted([comment(), edited], expected(), 1_100))
+        for bad_id in (None, False, 0, "101"):
+            self.assertFalse(accepted([dict(comment(), id=bad_id)], expected(), 1_100))
 
     def test_ignores_unrelated_comments_and_accepts_the_single_matching_owner(self) -> None:
         unrelated = {"body": "ordinary discussion", "user": {"login": "someone", "type": "User"}}
-        other_owner = comment()
+        other_owner = dict(comment(), id=102)
         other_owner["user"] = {"login": "HiroyukiFuruno", "type": "Bot", "id": 1}
         wrong_workflow = payload()
         wrong_workflow["workflow"] = "other.yml"
-        wrong = comment()
+        wrong = dict(comment(), id=103)
         wrong["body"] = body(wrong_workflow)
         self.assertTrue(accepted([unrelated, other_owner, wrong, comment()], expected(), 1_100))
 

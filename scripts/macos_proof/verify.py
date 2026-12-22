@@ -11,7 +11,7 @@ import time
 
 from github_api import Repository, Request
 from plan import check_workflow, plan_for
-from receipt import accepted
+from receipt import matching_receipt
 
 
 def event_request(env: dict[str, str], event: dict) -> Request:
@@ -42,10 +42,12 @@ def reusable(request: Request, source: Repository) -> bool:
     first, comments = source.read(request, comments=True)
     check_workflow(first)
     expected = plan.expected(first)
-    if not accepted(comments, expected, int(time.time())):
+    receipt = matching_receipt(comments, expected, int(time.time()))
+    if receipt is None:
         return False
     last, confirmed = source.read(request, comments=True)
-    return first == last and comments == confirmed and accepted(confirmed, expected, int(time.time()))
+    # レビューBotの投稿は検査対象外。証跡そのものは投稿IDも含め、両回とも同一でなければならない。
+    return first == last and receipt == matching_receipt(confirmed, expected, int(time.time()))
 
 
 def main() -> int:

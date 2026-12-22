@@ -162,22 +162,38 @@ def _comment_payload(comment: dict[str, object], expected: dict[str, object]) ->
     return payload
 
 
-def accepted(comments: list[dict[str, object]], expected: dict[str, object], now: int) -> bool:
-    """Accept exactly one unedited, fresh owner receipt matching ``expected``."""
+def matching_receipt(
+    comments: list[dict[str, object]], expected: dict[str, object], now: int,
+) -> dict[str, object] | None:
+    """Return the sole valid owner comment so its identity can be checked twice."""
     if type(now) is not int or now <= 0:
-        return False
+        return None
     try:
         checked = dict(expected)
         checked["_now"] = now
         _validate_expected(expected)
-        valid: list[dict[str, object]] = []
+        selected = None
         for comment in comments:
             if not isinstance(comment, dict):
                 continue
             try:
-                valid.append(_comment_payload(comment, checked))
+                _comment_payload(comment, checked)
             except (TypeError, ValueError, json.JSONDecodeError):
                 continue
+            if selected is not None:
+                return None
+            selected = comment
     except (TypeError, ValueError, json.JSONDecodeError):
-        return False
-    return len(valid) == 1
+        return None
+    if selected is None:
+        return None
+    key = selected.get("id")
+    if type(key) is not int or key <= 0:
+        return None
+    if sum(1 for c in comments if isinstance(c, dict) and c.get("id") == key) != 1:
+        return None
+    return selected
+
+
+def accepted(comments: list[dict[str, object]], expected: dict[str, object], now: int) -> bool:
+    return matching_receipt(comments, expected, now) is not None
