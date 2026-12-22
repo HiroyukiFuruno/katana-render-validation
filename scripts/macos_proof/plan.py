@@ -77,6 +77,12 @@ def _rust(repo: str) -> Plan:
     return Plan((fmt, *extra, clippy, tests), tools)
 
 
+FACTS = {
+    "katana-render-mathjax": ".github/workflows/mathjax-validation.yml",
+    "katana-render-mermaid": ".github/workflows/mermaid-rust-facts.yml",
+}
+
+
 NATIVE = {
     "katana-svg-engine": "svg-engine",
     "katana-js-runtime": "js-runtime",
@@ -94,6 +100,9 @@ def plan_for(repository: str, workflow: str, *, base: str = "") -> Plan:
     repo = repository.removeprefix("HiroyukiFuruno/")
     if repository != "HiroyukiFuruno/" + repo:
         raise ValueError("unregistered repository")
+    if repo in FACTS and FACTS[repo] == workflow:
+        from facts_plan import facts_plan
+        return facts_plan(repo)
     if repo in NATIVE and workflow == f".github/workflows/{NATIVE[repo]}.yml":
         return _rust(repo)
     if repo == "katana-render-plantuml" and workflow == ".github/workflows/plantuml.yml":
