@@ -43,7 +43,15 @@ class LLVMFixture(unittest.TestCase):
                 "CARGO": "rtk cargo",
             }
         )
+        # CIのXcode選択に依存せず、公式ツールの所有者・属性検査はそのまま通す。
+        tools = Path("/Library/Developer/CommandLineTools")
+        standalone = tools.is_dir()
+        if standalone:
+            environment["DEVELOPER_DIR"] = str(tools)
         self.enterContext(patch.dict(os.environ, environment, clear=True))
+        if standalone:
+            selected = self.run_tool(["xcrun", "--find", "dsymutil"]).strip()
+            self.assertEqual(Path(selected), tools / "usr/bin/dsymutil")
         (self.root / "Cargo.toml").write_text(
             '[workspace]\nmembers=["crates/katana-render-runtime",'
             '"crates/kdr-linter"]\nresolver="3"\n[profile.dev]\nsplit-debuginfo="unpacked"\n'
