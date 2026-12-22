@@ -35,7 +35,7 @@ jobs:
 
   fixture-tests:
     name: Local macOS evidence fixtures (${{ matrix.platform }})
-    if: github.event_name == 'push' || github.event.pull_request.draft == false
+    if: ${{ !cancelled() && (github.event_name == 'push' || github.event.pull_request.draft == false) }}
     strategy:
       fail-fast: false
       matrix:
@@ -45,15 +45,15 @@ jobs:
           - os: macos-latest
             platform: macOS arm64
     needs: verify-mac
-    runs-on: ${{ matrix.platform == 'macOS arm64' && needs.verify-mac.outputs.reuse == 'true' && 'ubuntu-latest' || matrix.os }}
+    runs-on: ${{ matrix.platform == 'macOS arm64' && needs.verify-mac.result == 'success' && needs.verify-mac.outputs.reuse == 'true' && 'ubuntu-latest' || matrix.os }}
     steps:
       - name: Confirm local Apple Silicon verification
-        if: matrix.platform == 'macOS arm64' && needs.verify-mac.outputs.reuse == 'true'
+        if: matrix.platform == 'macOS arm64' && needs.verify-mac.result == 'success' && needs.verify-mac.outputs.reuse == 'true'
         env:
           VERIFIED: ${{ needs.verify-mac.outputs.reuse }}
         run: test "$RUNNER_OS" = Linux && test "$VERIFIED" = true
       - name: Checkout validation candidate
-        if: &run-tests matrix.platform != 'macOS arm64' || needs.verify-mac.outputs.reuse != 'true'
+        if: &run-tests matrix.platform != 'macOS arm64' || needs.verify-mac.result != 'success' || needs.verify-mac.outputs.reuse != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

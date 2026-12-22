@@ -35,9 +35,9 @@ jobs:
 
   unused-code:
     name: Runtime unused code validation (${{ matrix.platform }})
-    if: github.event_name == 'push' || github.event.pull_request.draft == false
+    if: ${{ !cancelled() && (github.event_name == 'push' || github.event.pull_request.draft == false) }}
     needs: verify-mac
-    runs-on: ${{ matrix.platform == 'macOS arm64' && needs.verify-mac.outputs.reuse == 'true' && 'ubuntu-latest' || matrix.os }}
+    runs-on: ${{ matrix.platform == 'macOS arm64' && needs.verify-mac.result == 'success' && needs.verify-mac.outputs.reuse == 'true' && 'ubuntu-latest' || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
@@ -48,12 +48,12 @@ jobs:
             platform: macOS arm64
     steps:
       - name: Confirm local Apple Silicon verification
-        if: matrix.platform == 'macOS arm64' && needs.verify-mac.outputs.reuse == 'true'
+        if: matrix.platform == 'macOS arm64' && needs.verify-mac.result == 'success' && needs.verify-mac.outputs.reuse == 'true'
         env:
           VERIFIED: ${{ needs.verify-mac.outputs.reuse }}
         run: test "$RUNNER_OS" = Linux && test "$VERIFIED" = true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: &run-tests matrix.platform != 'macOS arm64' || needs.verify-mac.outputs.reuse != 'true'
+        if: &run-tests matrix.platform != 'macOS arm64' || needs.verify-mac.result != 'success' || needs.verify-mac.outputs.reuse != 'true'
         with:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
