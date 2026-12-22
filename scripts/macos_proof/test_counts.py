@@ -11,6 +11,8 @@ _UNITTEST_RAN = re.compile(r"^Ran (\d+) tests?\b", re.M)
 _UNITTEST_SKIPPED = re.compile(r"\bskipped\s*=\s*(\d+)\b")
 _BUN_COUNT = re.compile(r"^\s*(\d+)\s+(pass(?:ed)?|fail(?:ed)?|skip(?:ped)?)\s*$", re.M | re.I)
 _BUN_RAN = re.compile(r"\bRan\s+(\d+)\s+tests?\b", re.I)
+_ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+_PLAYWRIGHT_COUNT = re.compile(r"^\s*(\d+)\s+(passed|failed|skipped)\b", re.M | re.I)
 _CARGO_RESULT = re.compile(
     r"test result:\s*\S+\.\s*(\d+)\s+passed;\s*(\d+)\s+failed;\s*"
     r"(\d+)\s+ignored;\s*(\d+)\s+measured;\s*(\d+)\s+filtered out",
@@ -27,6 +29,13 @@ def _kind(argv: tuple[str, ...]) -> str | None:
         return "cargo"
     if argv in {("just", "mathjax-owned-evidence-check"), ("just", "rust-facts-owner-check")}:
         return "bun"
+    if argv == ("just", "source-lines-test"):
+        return "unittest"
+    if argv in {
+        ("just", "macos-browser-contract-test"),
+        ("just", "mermaid-browser-geometry-test"),
+    }:
+        return "playwright"
     if len(argv) >= 2 and argv[:2] == ("bun", "test"):
         return "bun"
     if len(argv) >= 2 and argv[:2] == ("cargo", "test"):
@@ -56,6 +65,17 @@ def _counts(kind: str, text: str) -> tuple[int, int] | None:
         if passed or failed or skipped or _BUN_RAN.search(text):
             return passed + failed, failed
         return None
+    if kind == "playwright":
+        normalized = _ANSI_ESCAPE.sub("", text)
+        counts = [(int(value), label.lower()) for value, label in _PLAYWRIGHT_COUNT.findall(normalized)]
+        if not counts:
+            return None
+        passed = sum(value for value, label in counts if label == "passed")
+        failed = sum(value for value, label in counts if label == "failed")
+        skipped = sum(value for value, label in counts if label == "skipped")
+        if skipped:
+            return passed + failed, failed + skipped
+        return passed + failed, failed
     results = _CARGO_RESULT.findall(text)
     if not results:
         return None

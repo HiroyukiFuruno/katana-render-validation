@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from consumer_workflow import REVIEWED, reviewed_digest, verify_consumer
-from plan import FACTS, plan_for
+from plan import BROWSER, FACTS, plan_for
 
 
 WORKFLOW = b"        uses: HiroyukiFuruno/katana-render-validation/.github/actions/macos-proof@" + b"a" * 40
@@ -42,8 +42,9 @@ class ConsumerWorkflows(unittest.TestCase):
 
     def test_registered_groups_are_supported(self):
         for repo, stem in REVIEWED:
-            plan = plan_for("HiroyukiFuruno/" + repo, f".github/workflows/{stem}.yml")
-            if FACTS.get(repo) == f".github/workflows/{stem}.yml":
+            path = f".github/workflows/{stem}.yml"
+            plan = plan_for("HiroyukiFuruno/" + repo, path, base="a" * 40)
+            if FACTS.get(repo) == path or (repo, path) == BROWSER:
                 self.assertIn("bun-install", dict(plan.commands))
                 self.assertIn("just", dict(plan.tools))
             else:
