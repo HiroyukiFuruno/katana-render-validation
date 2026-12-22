@@ -11,10 +11,33 @@ permissions:
   contents: read
 
 jobs:
+  verify-mac:
+    if: github.event_name == 'push' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    outputs:
+      reuse: ${{ steps.local.outcome == 'success' && steps.local.outputs.reuse == 'true' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: source
+        continue-on-error: true
+        with:
+          persist-credentials: false
+      - id: local
+        if: steps.source.outcome == 'success'
+        continue-on-error: true
+        uses: ./.github/actions/macos-proof
+        with:
+          token: ${{ github.token }}
+
   capacity:
     name: Cargo capacity guard (${{ matrix.platform }})
     if: github.event_name == 'push' || github.event.pull_request.draft == false
-    runs-on: ${{ matrix.os }}
+    needs: verify-mac
+    runs-on: ${{ matrix.platform == 'macOS arm64' && needs.verify-mac.outputs.reuse == 'true' && 'ubuntu-latest' || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
@@ -24,10 +47,17 @@ jobs:
           - os: macos-latest
             platform: macOS arm64
     steps:
+      - name: Confirm local Apple Silicon verification
+        if: matrix.platform == 'macOS arm64' && needs.verify-mac.outputs.reuse == 'true'
+        env:
+          VERIFIED: ${{ needs.verify-mac.outputs.reuse }}
+        run: test "$RUNNER_OS" = Linux && test "$VERIFIED" = true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: &run-tests matrix.platform != 'macOS arm64' || needs.verify-mac.outputs.reuse != 'true'
         with:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: *run-tests
         with:
           repository: HiroyukiFuruno/katana-render-runtime
           ref: 805d199265c015b515af11f3e5db640a59203d04
@@ -44,13 +74,22 @@ jobs:
             /crates/kdr-linter/src/bin/mathjax_consumer_facts/v8_route_test_support.rs
             /scripts/build/cargo_capacity_guard_native_cli_observation.py
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: *run-tests
         with:
           python-version: '3.13'
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        if: *run-tests
         with:
           toolchain: '1.100.1'
           components: clippy
+      - name: Prepare tools for the real LLVM ownership tests
+        if: runner.os == 'macOS'
+        run: |
+          cargo install cargo-sweep --locked
+          xcrun --find clang
+          xcrun --find dsymutil
       - name: Verify shared capacity and protected source contracts
+        if: *run-tests
         env:
           __CARGO_TEMPORARY_BUILD_DIR_NEW_LAYOUT_OPT_OUT: '1'
           RUSTFLAGS: '-D warnings'

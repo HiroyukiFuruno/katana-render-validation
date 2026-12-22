@@ -11,10 +11,33 @@ permissions:
   contents: read
 
 jobs:
+  verify-mac:
+    if: github.event_name == 'push' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    outputs:
+      reuse: ${{ steps.local.outcome == 'success' && steps.local.outputs.reuse == 'true' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: source
+        continue-on-error: true
+        with:
+          persist-credentials: false
+      - id: local
+        if: steps.source.outcome == 'success'
+        continue-on-error: true
+        uses: ./.github/actions/macos-proof
+        with:
+          token: ${{ github.token }}
+
   syntax:
     name: Runtime module syntax (${{ matrix.platform }})
     if: github.event_name == 'push' || github.event.pull_request.draft == false
-    runs-on: ${{ matrix.os }}
+    needs: verify-mac
+    runs-on: ${{ matrix.platform == 'macOS arm64' && needs.verify-mac.outputs.reuse == 'true' && 'ubuntu-latest' || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
@@ -24,11 +47,20 @@ jobs:
           - os: macos-latest
             platform: macOS arm64
     steps:
+      - name: Confirm local Apple Silicon verification
+        if: matrix.platform == 'macOS arm64' && needs.verify-mac.outputs.reuse == 'true'
+        env:
+          VERIFIED: ${{ needs.verify-mac.outputs.reuse }}
+        run: test "$RUNNER_OS" = Linux && test "$VERIFIED" = true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: &run-tests matrix.platform != 'macOS arm64' || needs.verify-mac.outputs.reuse != 'true'
         with:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: *run-tests
         with:
           bun-version: '1.4.5'
-      - run: bun install --frozen-lockfile
-      - run: bun test --path-ignore-patterns 'tmp/**' ./scripts/runtime-module-syntax/runtime_module_syntax_test.ts
+      - if: *run-tests
+        run: bun install --frozen-lockfile
+      - if: *run-tests
+        run: bun test --path-ignore-patterns 'tmp/**' ./scripts/runtime-module-syntax/runtime_module_syntax_test.ts

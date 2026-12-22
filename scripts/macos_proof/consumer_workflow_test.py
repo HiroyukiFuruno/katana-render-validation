@@ -1,0 +1,47 @@
+import hashlib
+import unittest
+from unittest.mock import patch
+
+from consumer_workflow import REVIEWED, reviewed_digest, verify_consumer
+from plan import plan_for
+
+
+WORKFLOW = b"        uses: HiroyukiFuruno/katana-render-validation/.github/actions/macos-proof@" + b"a" * 40
+CONTENT = WORKFLOW + b"\n      - run: cargo test --locked\n"
+
+
+def scope(content):
+    return {
+        "repo": "HiroyukiFuruno/katana-render-contract",
+        "workflow": ".github/workflows/contract.yml",
+        "workflow_sha256": hashlib.sha256(content).hexdigest(),
+    }
+
+
+class ConsumerWorkflows(unittest.TestCase):
+    def test_only_exact_action_commit_may_change_at_registration(self):
+        cases = [b"", WORKFLOW.replace(b"a" * 40, b"main"), WORKFLOW + b"\n" + WORKFLOW,
+                 WORKFLOW.replace(b"HiroyukiFuruno", b"another")]
+        for raw in cases:
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                reviewed_digest(raw)
+
+    def test_bind_exact_source_and_registration(self):
+        key = ("katana-render-contract", "contract")
+        changed = CONTENT.replace(b"a" * 40, b"e" * 40)
+        different_test = CONTENT.replace(b"--locked", b"")
+        with patch.dict(REVIEWED, {key: reviewed_digest(CONTENT)}):
+            verify_consumer(scope(CONTENT), CONTENT)
+            verify_consumer(scope(changed), changed)
+            with self.assertRaises(ValueError):
+                verify_consumer(scope(CONTENT), changed)
+            with self.assertRaises(ValueError):
+                verify_consumer(scope(different_test), different_test)
+            with self.assertRaises(ValueError):
+                verify_consumer(dict(scope(CONTENT), workflow=".github/workflows/other.yml"), CONTENT)
+
+    def test_registered_groups_are_supported(self):
+        for repo, stem in REVIEWED:
+            plan = plan_for("HiroyukiFuruno/" + repo, f".github/workflows/{stem}.yml")
+            self.assertIn("clippy", dict(plan.commands))
+            self.assertTrue(any("test" in label for label, _ in plan.commands))

@@ -4,3 +4,4 @@ __pycache__/
 /.tmp/
 /tmp/
 /rust-facts/target/
+/.moon/cache/krr-terminal-report.lock
