@@ -114,6 +114,9 @@ def plan_for(repository: str, workflow: str, *, base: str = "") -> Plan:
         from facts_plan import facts_plan
         return facts_plan(repo)
     if repo in NATIVE and workflow == f".github/workflows/{NATIVE[repo]}.yml":
+        if repo == "katana-render-drawio":
+            from drawio_plan import combined
+            return combined(_rust(repo), base)
         return _rust(repo)
     if repo == "katana-render-plantuml" and workflow == ".github/workflows/plantuml.yml":
         from plantuml_plan import plantuml_plan

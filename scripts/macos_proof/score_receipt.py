@@ -7,6 +7,7 @@ import hashlib
 import json
 import re
 
+import drawio_projection
 from mermaid_projection import projection_bytes, validate_projection
 from plan import SCORE
 
@@ -16,18 +17,22 @@ def scoring(scope: dict) -> bool:
 
 
 def additional_fields(payload: dict) -> set[str]:
-    if not scoring(payload):
+    drawio = drawio_projection.applies(payload)
+    if not drawio and not scoring(payload):
         return set()
     score = payload.get("score")
     if not isinstance(score, dict):
         raise ValueError("score projection required")
     head = payload.get("head")
-    value = validate_projection(score, head, score.get("htmlCommit"))
+    if drawio:
+        raw = drawio_projection.encode(drawio_projection.validate(score, head))
+    else:
+        raw = projection_bytes(validate_projection(score, head, score.get("htmlCommit")))
     rows = payload.get("results")
     if not isinstance(rows, list) or not rows or not isinstance(rows[-1], dict):
         raise ValueError("no public score observation")
     if (rows[-1].get("name") != "public-proof"
-            or rows[-1].get("stdout") != hashlib.sha256(projection_bytes(value)).hexdigest()):
+            or rows[-1].get("stdout") != hashlib.sha256(raw).hexdigest()):
         raise ValueError("score differs from the public proof")
     return {"score"}
 

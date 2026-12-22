@@ -23,7 +23,7 @@ def _git(root: Path, *args: str) -> str:
     ).strip()
 
 
-def _attach_history(root: Path, work: Path, scope: dict) -> None:
+def _attach_history(root: Path, work: Path, scope: dict, *, legacy_base: str) -> None:
     head, base = scope["head"], scope["base"]
     if not all(re.fullmatch(r"[0-9a-f]{40}", value) for value in (head, base)):
         raise ValueError("invalid browser revision")
@@ -35,7 +35,7 @@ def _attach_history(root: Path, work: Path, scope: dict) -> None:
             or _git(work, "rev-parse", "--is-shallow-repository") != "false"):
         raise ValueError("incomplete browser history")
     # 旧基準を含まないbaseではCIが別の比較元を選ぶため、ローカル結果を使わない。
-    _git(work, "merge-base", "--is-ancestor", LEGACY_BASE, base)
+    _git(work, "merge-base", "--is-ancestor", legacy_base, base)
     _git(work, "merge-base", "--is-ancestor", base, head)
     _git(work, "update-ref", "HEAD", head)
     _git(work, "read-tree", head)
@@ -54,7 +54,7 @@ def _svg_source(scratch: Path) -> Path:
 @contextmanager
 def browser_workspace(root: Path, scope: dict, scratch: Path) -> Iterator[tuple[Path, dict[str, str]]]:
     with facts_workspace(root, scope["tree"]) as work:
-        _attach_history(root, work, scope)
+        _attach_history(root, work, scope, legacy_base=LEGACY_BASE)
         fixture = _svg_source(scratch)
         yield work, {"KATANA_SVG_ENGINE_SOURCE_REPO": str(fixture)}
         if (_git(work, "rev-parse", "HEAD") != scope["head"]

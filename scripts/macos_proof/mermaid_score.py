@@ -8,7 +8,7 @@ from pathlib import Path
 import time
 from typing import Iterator
 
-from browser_workspace import _attach_history, _git
+from browser_workspace import LEGACY_BASE, _attach_history, _git
 from facts_workspace import facts_workspace
 from mermaid_html import html_source
 from mermaid_projection import projection_bytes, validate_projection
@@ -73,7 +73,7 @@ def activate_launchers(name: str, env: dict[str, str]) -> None:
 def scoring_workspace(root: Path, scope: dict, scratch: Path,
                       env: dict[str, str]) -> Iterator[tuple[Path, dict[str, str]]]:
     with facts_workspace(root, scope["tree"]) as work:
-        _attach_history(root, work, scope)
+        _attach_history(root, work, scope, legacy_base=LEGACY_BASE)
         (work / "tmp").mkdir(exist_ok=True)
         with html_source(work, scratch, env) as (html, commit):
             label = f'mermaid-full-{scope["pr"]}-{time.time_ns()}'
