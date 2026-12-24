@@ -40,7 +40,9 @@
     "manifests": ["Cargo.toml"],
     "checks": ["html-native.yml", "html-coverage.yml"],
     "coverageMode": "owner-workspace",
-    "mergedPrChecks": {"html-native.yml": ["Native paired HTML time and RSS nonregression", "preflight"]}
+    "mergedPrChecks": {
+      "html-native.yml": ["verify-performance", "Native paired HTML time and RSS nonregression", "preflight"]
+    }
   },
   "HiroyukiFuruno/katana-render-drawio": {
     "packages": ["katana-render-drawio-assets", "katana-render-drawio"],
