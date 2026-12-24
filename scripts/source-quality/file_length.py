@@ -7,13 +7,13 @@ import sys
 
 MAX_LINES = 200
 SOURCE_EXTENSIONS = frozenset({
-    ".bash", ".c", ".cc", ".cjs", ".cpp", ".cs", ".css", ".cxx", ".dart", ".ex", ".exs",
+    ".bash", ".c", ".cc", ".cjs", ".cpp", ".cs", ".css", ".cxx", ".dart", ".dockerfile", ".ex", ".exs",
     ".fs", ".fsx", ".go", ".h", ".hpp", ".html", ".hxx", ".java", ".js", ".jsx", ".just",
     ".kt", ".kts", ".lua", ".mjs", ".php", ".pl", ".psd1", ".ps1", ".psm1", ".py", ".r",
     ".rb", ".rs", ".scala", ".sh", ".sql", ".svelte", ".swift", ".ts", ".tsx", ".vue",
     ".yaml", ".yml", ".zig", ".zsh",
 })
-SOURCE_FILENAMES = frozenset({"Justfile", "justfile", "Makefile", "makefile"})
+SOURCE_FILENAMES = frozenset({"Justfile", "justfile", "Makefile", "makefile", "Dockerfile"})
 
 
 class FileLengthError(RuntimeError):

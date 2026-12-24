@@ -1,0 +1,17 @@
+95b425396cd7afefc03f668229b425a703d0c57b078a00111b7a289bb68513cf  /etc/fonts/conf.avail/65-fonts-ipafont-gothic.conf
+e398b62f2ce730a048ceb3df22049bf27c7c412b4e54cef1dac9d7d716b471a2  /etc/fonts/conf.avail/65-fonts-ipafont-mincho.conf
+95b425396cd7afefc03f668229b425a703d0c57b078a00111b7a289bb68513cf  /etc/fonts/conf.d/65-fonts-ipafont-gothic.conf
+e398b62f2ce730a048ceb3df22049bf27c7c412b4e54cef1dac9d7d716b471a2  /etc/fonts/conf.d/65-fonts-ipafont-mincho.conf
+2417ac0e6720fe8da55ee59f16e36cfe96737bc21432460a322bb0f395e3a521  /etc/fonts/conf.d/70-fonts-noto-cjk.conf
+2d31c8d4db39084b966849c9aaddf94949dc99b3ed53626c112c66342b054d6a  /usr/share/doc/fonts-ipafont-gothic/copyright
+2d31c8d4db39084b966849c9aaddf94949dc99b3ed53626c112c66342b054d6a  /usr/share/doc/fonts-ipafont-mincho/copyright
+849f4ea9c214fa4ac3593b770c699f387534b11ce671264c1b10d85bdcb5997b  /usr/share/doc/fonts-noto-cjk/copyright
+2417ac0e6720fe8da55ee59f16e36cfe96737bc21432460a322bb0f395e3a521  /usr/share/fontconfig/conf.avail/70-fonts-noto-cjk.conf
+503af4a8b84d1079b8e2e358dc7f7a7fb8cb7a1f212f35eaef6782dbfc75a55e  /usr/share/fonts/opentype/ipafont-gothic/ipag.ttf
+a63f6153841e56ec9df1b31a54d98d3f41d8aaa1c3d8df30a33502296f5b8068  /usr/share/fonts/opentype/ipafont-gothic/ipagp.ttf
+ab923870b9ea047179c14fa78eede8d3957b6bfed26577253b5f08f75c102a34  /usr/share/fonts/opentype/ipafont-mincho/ipam.ttf
+75c2fd0b6f3f2b2c56a95b7ac2236034a04e0b83605ffb6d149b6dcbbcfb06fb  /usr/share/fonts/opentype/ipafont-mincho/ipamp.ttf
+faa5f3656a78b2e2d450d27fe8382c778bc2b6bb5ea29c986664a6a435056ceb  /usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc
+b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd80541690a  /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
+1505ee3b9c0890fae6302ee0e9c6fd74d690f4a55a6ace1d9944f3f6352d622d  /usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc
+5d9c31a059600193c9d7968a998bde886ccdc77e934006ad243b41794c496a7d  /usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc

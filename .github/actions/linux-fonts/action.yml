@@ -1,0 +1,14 @@
+name: Install verified rendering fonts
+description: Install the Ubuntu font archives without starting the downloaded container
+inputs:
+  image:
+    description: Docker Hub archive image pinned by digest
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install and verify IPA and Noto CJK
+      shell: bash
+      env:
+        FONT_IMAGE: ${{ inputs.image }}
+      run: bash "$GITHUB_ACTION_PATH/../../../images/linux-fonts/install.sh" "$FONT_IMAGE"
