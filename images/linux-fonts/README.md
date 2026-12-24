@@ -32,4 +32,6 @@ bash images/linux-fonts/build.sh "$packages" "$repository:$revision"
 3. ホスト検査では `bash images/linux-fonts/install.sh "$archive_image"` を使用する。引数には `docker.io/<namespace>/katana-render-fonts@sha256:<digest>` の形式で配布物用イメージを指定する。Fontconfig と開発ライブラリはホスト側で用意する。
 4. 取得済みイメージのないランナーで、取得・展開・書体の選択確認までの実時間と、同じ検査の結果を記録する。OS 固有の検証証跡を別の OS に転用しない。
 
-GitHub Actions では Ubuntu 26.04 x64 のホストで `HiroyukiFuruno/katana-render-validation/.github/actions/linux-fonts@<commit>` を呼び、`image` に配布物用イメージの完全なダイジェスト参照を渡す。取得したコンテナを起動せず、3 個のパッケージだけを取り出す。実行する導入スクリプトと照合用の SHA-256 はレビュー済みの同一コミットから取得する。
+GitHub Actions では Ubuntu 26.04 x64 のホストで `HiroyukiFuruno/katana-render-validation/.github/actions/linux-fonts@<commit>` を呼ぶ。Mac 検査の証跡を扱う場合は `macos-proof` と同じコミットを指定する。処理は開発ライブラリの有無を確認し、[公開イメージ](https://hub.docker.com/r/yukiyukiyukihiro/katana-render-fonts/tags)からパッケージを取り出す。取得したコンテナは起動しない。導入スクリプト、照合用の SHA-256、配布物用イメージのダイジェストはすべてレビュー済みの同一コミットで管理する。
+
+更新時は新しいタグの匿名取得と内容の照合を終えてから、共通 Action の `image` の既定値を新しいダイジェストへ更新する。Ubuntu のパッケージを更新した場合は旧版の照合情報と混ぜず、切り替え前のコミットを利用中のリポジトリに対して以前のタグも維持する。

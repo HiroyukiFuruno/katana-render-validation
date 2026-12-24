@@ -7,10 +7,10 @@ import re
 from pathlib import Path
 
 
-# 共通actionのコミットは利用側で確定する。手順の照合時だけこの1箇所を正規化する。
+# 共通actionは同じ公開コミットで使う。証跡には常に実際の指定を残す。
 _ACTION = re.compile(
-    rb"(?m)^(        uses: HiroyukiFuruno/katana-render-validation/\.github/actions/macos-proof@)"
-    rb"[a-f0-9]{40}$"
+    rb"(?m)^(        uses: HiroyukiFuruno/katana-render-validation/\.github/actions/"
+    rb"(macos-proof|linux-fonts)@)([a-f0-9]{40})$"
 )
 REVIEWED = {
     ("katana-render-html", "html-native"):
@@ -24,7 +24,7 @@ REVIEWED = {
     ("katana-render-mermaid", "mermaid-rust-facts"):
         "2fe6d4d3b34a66ad50acbb649099f3c72c180e5d377a252b53a1899b2efb60a2",
     ("katana-svg-engine", "svg-engine"):
-        "60e775e5644721f6426426fc4a100edebe5c77e22fd149859d3ee231353cc0f9",
+        "dbd382084256960d3b6e24c0a62e88a1df1232c01b8ce6349f118838f3b9adcf",
     ("katana-render-support", "runtime-support"):
         "18e4ffbc361a6eaa10dbcd1cd88210c41133339b6efb421704f3f0ccab3aac6f",
     ("katana-render-contract", "contract"):
@@ -38,16 +38,20 @@ REVIEWED = {
     ("katana-render-mathjax", "mathjax"):
         "a6f582e856c57ae82fcf14ecec819ba9fdbc62bd4a657259584598aa1cfb222c",
     ("katana-render-drawio", "drawio"):
-        "4855bb7e4936ebe7f8ff348c404d45cfeae091ae720eb410dda6fa0e7b329109",
+        "fb014b6e6b40b220eac5b3f24a3d92d52041e63ca093232f6e8e08aea8222d2a",
     ("katana-render-plantuml", "plantuml"):
         "8ac5abe949ac495680948155b2de912dfae523c8118c9250fb761d27a70c2e54",
 }
 
 
 def reviewed_digest(content: bytes) -> str:
-    canonical, count = _ACTION.subn(lambda m: m[1] + b"0" * 40, content)
-    if count != 1:
+    actions = _ACTION.findall(content)
+    names = [name for _, name, _ in actions]
+    if names.count(b"macos-proof") != 1:
         raise ValueError("expected exactly one revision-bound verifier")
+    if names.count(b"linux-fonts") > 1 or len({revision for _, _, revision in actions}) != 1:
+        raise ValueError("expected a single shared validation revision")
+    canonical = _ACTION.sub(lambda m: m[1] + b"0" * 40, content)
     return hashlib.sha256(canonical).hexdigest()
 
 

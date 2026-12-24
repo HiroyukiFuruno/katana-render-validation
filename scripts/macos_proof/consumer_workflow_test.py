@@ -49,6 +49,27 @@ class ConsumerWorkflows(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_consumer(dict(scope(CONTENT), workflow=".github/workflows/other.yml"), CONTENT)
 
+    def test_font_action_must_share_the_verifier_revision(self):
+        fonts = WORKFLOW.replace(b"macos-proof", b"linux-fonts")
+        pair = CONTENT + fonts + b"\n"
+        changed = pair.replace(b"a" * 40, b"b" * 40)
+        with patch.dict(REVIEWED, {("katana-render-contract", "contract"): reviewed_digest(pair)}):
+            verify_consumer(scope(pair), pair)
+            verify_consumer(scope(changed), changed)
+            for invalid in (
+                CONTENT,
+                pair + fonts,
+                pair.replace(b"linux-fonts", b"unreviewed"),
+                pair.replace(b"a" * 40, b"b" * 40, 1),
+                pair.replace(b"linux-fonts@" + b"a" * 40, b"linux-fonts@main"),
+            ):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    verify_consumer(scope(invalid), invalid)
+            with self.assertRaisesRegex(ValueError, "workflow bytes differ"):
+                verify_consumer(scope(pair), changed)
+        with self.assertRaises(ValueError):
+            reviewed_digest(fonts)
+
     def test_registered_groups_are_supported(self):
         for repo, stem in REVIEWED:
             path = f".github/workflows/{stem}.yml"
