@@ -1,0 +1,46 @@
+name: Linux font image
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    paths:
+      - images/linux-fonts/**
+      - .github/actions/linux-fonts/**
+      - scripts/source-quality/**
+      - .github/workflows/linux-fonts.yml
+  push:
+    branches: [main]
+    paths:
+      - images/linux-fonts/**
+      - .github/actions/linux-fonts/**
+      - scripts/source-quality/**
+      - .github/workflows/linux-fonts.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check source length and Dockerfile detection
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
+        run: |
+          python3 -B -m unittest discover -s scripts/source-quality -p '*_test.py'
+          python3 -B scripts/source-quality/file_length.py --mode changed --base "$BASE"
+      - name: Download Ubuntu packages for the image build
+        run: |
+          sudo apt-get update
+          mkdir "$RUNNER_TEMP/fonts"
+          cd "$RUNNER_TEMP/fonts"
+          apt-get download fonts-ipafont-gothic fonts-ipafont-mincho fonts-noto-cjk
+      - name: Verify installed fonts and offline runner installation
+        run: bash images/linux-fonts/test.sh "$RUNNER_TEMP/fonts" --check-runner

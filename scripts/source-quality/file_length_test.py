@@ -32,18 +32,20 @@ class FileLengthTests(unittest.TestCase):
 
     def test_boundary_and_extensionless_executable(self) -> None:
         valid = self.write("valid.py", 200, False)
+        valid_dockerfile = self.write("Dockerfile", 200, False)
         invalid_cpp = self.write("invalid.cc", 201, False)
         invalid_css = self.write("invalid.css", 201, False)
         invalid_html = self.write("invalid.html", 201, False)
+        invalid_dockerfile = self.write("runtime.Dockerfile", 201, False)
         invalid = self.write("invalid.sh", 201, False)
         executable = self.write("bin/tool", 201)
         executable.chmod(0o755)
-        self.assertEqual(
-            file_length.find_violations(
-                [valid, invalid_cpp, invalid_css, invalid_html, invalid, executable]
-            ),
-            [(invalid_cpp, 201), (invalid_css, 201), (invalid_html, 201), (invalid, 201), (executable, 201)],
-        )
+        invalid_sources = [invalid_cpp, invalid_css, invalid_html, invalid_dockerfile, invalid, executable]
+        self.commit()
+        sources = file_length._full_files(self.root)
+        self.assertIn(valid_dockerfile, sources)
+        self.assertIn(valid, sources)
+        self.assertCountEqual(file_length.find_violations(sources), [(p, 201) for p in invalid_sources])
 
     def test_full_scan_keeps_named_sources_and_excludes_build_output(self) -> None:
         self.write("vendor/kept.py", 201)
