@@ -3,10 +3,26 @@ description: Install the Ubuntu font archives without starting the downloaded co
 inputs:
   image:
     description: Docker Hub archive image pinned by digest
-    required: true
+    default: docker.io/yukiyukiyukihiro/katana-render-fonts@sha256:38ebc1c27d712cc3f55564e35b4c6aae7be7a9f4115c186efdbd095049f5e93c
+    required: false
 runs:
   using: composite
   steps:
+    - name: Install host font development packages when missing
+      shell: bash
+      run: |
+        set -euo pipefail
+        packages=(libfontconfig-dev libfreetype-dev fontconfig)
+        missing=()
+        for package in "${packages[@]}"; do
+          if ! dpkg-query --show --showformat='${Status}\n' "$package" 2>/dev/null | grep -qx 'install ok installed'; then
+            missing+=("$package")
+          fi
+        done
+        if ((${#missing[@]} > 0)); then
+          sudo apt-get update
+          sudo apt-get install --yes "${missing[@]}"
+        fi
     - name: Install and verify IPA and Noto CJK
       shell: bash
       env:
