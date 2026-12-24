@@ -7,19 +7,20 @@ import unittest
 from unittest.mock import patch
 
 import mermaid_html
-from mermaid_score import activate_launchers, score_environment, score_plan
+from mermaid_score import activate_launchers, score_plan
+from tool_identity import rust_environment
 
 
 class ScoreToolsTests(unittest.TestCase):
     def test_same_toolchain_for_both_owner_directories(self):
         original = {"PATH": "local", "RUSTUP_TOOLCHAIN": "stable"}
         plan = score_plan()
-        selected = score_environment(plan, original)
+        selected = rust_environment(plan, original)
         self.assertEqual(selected["RUSTUP_TOOLCHAIN"], dict(plan.tools)["rustc"])
         self.assertEqual(selected["PATH"], "local")
         self.assertEqual(original["RUSTUP_TOOLCHAIN"], "stable")
         with self.assertRaisesRegex(ValueError, "one Rust toolchain"):
-            score_environment(replace(plan, tools=(("cargo", "old"), ("rustc", "new"))), original)
+            rust_environment(replace(plan, tools=(("cargo", "old"), ("rustc", "new"))), original)
 
     def test_native_tools_are_selected_only_after_both_installs(self):
         names = [key for key, _ in score_plan().commands]

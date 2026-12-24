@@ -10,6 +10,10 @@ from pathlib import Path
 from consumer_workflow import REVIEWED
 
 
+RUST_RELEASE = "1.101.0"
+RUST = (("rustc", RUST_RELEASE), ("cargo", RUST_RELEASE))
+
+
 # 手順の変更時には、ローカルの検査内容が引き続き全ステップを満たすか確認する。
 VERIFIED_WORKFLOWS = {
     ("katana-render-validation", "managed-validation-hooks"):
@@ -17,11 +21,11 @@ VERIFIED_WORKFLOWS = {
     ("katana-render-validation", "runtime-unused"):
         "15a3b265842a427fc8ef4029c2851110be07231fa9b6bcd8237b64dd4ce61ab3",
     ("katana-render-validation", "cargo-capacity-guard"):
-        "4584b346ea9e1f8c24994a2d9e87dc5c4ab6b1284bc5ff0bac80e4bb2e0fe5d2",
+        "9833c65229194c0dc28d69fbaef542c2ca8134c3cec509279d8b48ffdc46a753",
     ("katana-render-validation", "native-coverage"):
-        "2b01d9cb17cb8825df7f5219197db4a4ba67f5d739627588922318ca56bc1fc5",
+        "e39b4754076b636a203f834d05db9d697b6f33632973715edba05e257550e1ff",
     ("katana-render-validation", "rust-facts"):
-        "aa7a616c13134967612672c2a172cd49da24a0e1a5c4b73907ba4e3e0eaf8cd6",
+        "fe4b2acb49caab22ecb36f1b3768b9bf2ec40ac3a2fca03263d310990f7df0c6",
     ("katana-render-validation", "local-macos-evidence"):
         "6da709e140c4654c7e94a3476394577e6775627342e07fdf2998dc761f3e73bb",
     ("katana-render-validation", "native-process-proof"):
@@ -66,7 +70,10 @@ def _rust(repo: str) -> Plan:
     } else ()
     fmt = ("format", ("cargo", "fmt", "--all", "--", "--check"))
     extra = ()
-    tools = (("rustc", "1.100.1"), ("cargo", "1.100.1"))
+    # 他の所有リポジトリの登録済み手順は、それぞれのCI更新時に移行する。
+    tools = RUST if repo in {"katana-svg-engine", "katana-render-drawio"} else (
+        ("rustc", "1.100.1"), ("cargo", "1.100.1"),
+    )
     if workspace:
         extra = (("svg-format", ("python", "scripts/svg_format.py")),
                  ("svg-format-test", ("python", "-m", "unittest", "discover", "-s", "scripts",

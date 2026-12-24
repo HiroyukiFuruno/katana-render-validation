@@ -25,7 +25,7 @@ from plan import BROWSER, FACTS, Plan, check_workflow, plan_for
 from receipt import accepted, body
 from score_receipt import scoring
 from test_counts import check_test_counts
-from tool_identity import tool_identity
+from tool_identity import rust_environment, tool_identity
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
 from local_review_lock import review_lock
@@ -55,10 +55,10 @@ def measure(plan: Plan, scope: dict, dest: Path, baseline: Path | None) -> dict:
     env.update(CI="true", PYTHONDONTWRITEBYTECODE="1")
     if "java" in dict(plan.tools):
         bind_java_home(env)
+    env = rust_environment(plan, env)
     is_score = scoring(scope)
     if is_score:
-        from mermaid_score import activate_launchers, score_environment
-        env = score_environment(plan, env)
+        from mermaid_score import activate_launchers
     expected = plan.expected(scope)
     inspect_source(scope)
     tools = tool_identity(plan, env)

@@ -12,6 +12,16 @@ from java_runtime import java_runtime_identity
 from plan import Plan
 
 
+def rust_environment(plan: Plan, env: dict[str, str]) -> dict[str, str]:
+    # 一時ディレクトリに移動しても、手順で検証したRustupの版を使う。
+    tools = dict(plan.tools)
+    if "rustc" not in tools and "cargo" not in tools:
+        return env
+    if not tools.get("rustc") or tools["rustc"] != tools.get("cargo"):
+        raise ValueError("validation requires one Rust toolchain")
+    return dict(env, RUSTUP_TOOLCHAIN=tools["rustc"])
+
+
 def tool_identity(plan: Plan, env: dict[str, str]) -> str:
     observed = {}
     for name, expected in plan.tools:

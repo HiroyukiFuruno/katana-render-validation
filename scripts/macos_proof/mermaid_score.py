@@ -43,14 +43,6 @@ def score_plan() -> Plan:
     ))
 
 
-def score_environment(plan: Plan, env: dict[str, str]) -> dict[str, str]:
-    # 一時ディレクトリごとのRustup選択で同じ版が別の実体を指すことを防ぐ。
-    tools = dict(plan.tools)
-    if tools["rustc"] != tools["cargo"]:
-        raise ValueError("scoring requires one Rust toolchain")
-    return dict(env, RUSTUP_TOOLCHAIN=tools["rustc"])
-
-
 def activate_launchers(name: str, env: dict[str, str]) -> None:
     if name != "rustup-launchers":
         return
