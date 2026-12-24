@@ -44,6 +44,13 @@ def inspect_source(scope: dict) -> None:
         raise ValueError("unexpected local workflow content")
 
 
+def workspace_environment(plan: Plan, scope: dict, env: dict[str, str]) -> dict[str, str]:
+    # 採点だけが一時作業先へ移る。通常検査は実際の選択版を照合し、コンパイラ設定を注入しない。
+    if scoring(scope) or drawio_projection.applies(scope):
+        return rust_environment(plan, env)
+    return env
+
+
 def measure(plan: Plan, scope: dict, dest: Path, baseline: Path | None) -> dict:
     root = Path.cwd()
     if platform.system() != "Darwin" or platform.machine() != "arm64":
@@ -55,7 +62,7 @@ def measure(plan: Plan, scope: dict, dest: Path, baseline: Path | None) -> dict:
     env.update(CI="true", PYTHONDONTWRITEBYTECODE="1")
     if "java" in dict(plan.tools):
         bind_java_home(env)
-    env = rust_environment(plan, env)
+    env = workspace_environment(plan, scope, env)
     is_score = scoring(scope)
     if is_score:
         from mermaid_score import activate_launchers

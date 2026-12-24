@@ -4,6 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 import unittest
 
+from collect import workspace_environment
 from plan import plan_for
 from tool_identity import rust_environment
 
@@ -30,6 +31,24 @@ class RustSelectionTests(unittest.TestCase):
             selected = env["RUSTUP_TOOLCHAIN"]
             self.assertEqual(selected, "1.101.0")
             self.assertEqual(workflow.count(f"toolchain: '{selected}'"), 1)
+
+    def test_only_scoring_workspaces_override_the_parent_selection(self):
+        for repo, stem, changes_directory in (
+            ("render-validation", "cargo-capacity-guard", False),
+            ("render-validation", "native-coverage", False),
+            ("render-validation", "rust-facts", False),
+            ("svg-engine", "svg-engine", False),
+            ("render-drawio", "drawio", True),
+            ("render-mermaid", "mermaid-full-scoring", True),
+        ):
+            scope = {"repo": f"HiroyukiFuruno/katana-{repo}", "workflow": f".github/workflows/{stem}.yml"}
+            plan = tools_for(repo, stem)
+            original = {"PATH": "bin"}
+            with self.subTest(stem=stem):
+                result = workspace_environment(plan, scope, original)
+                expected = dict(plan.tools)["rustc"] if changes_directory else None
+                self.assertEqual(result.get("RUSTUP_TOOLCHAIN"), expected)
+                self.assertNotIn("RUSTUP_TOOLCHAIN", original)
 
     def test_non_rust_steps_do_not_select_rust(self):
         plan = tools_for("render-validation", "runtime-module-syntax")
