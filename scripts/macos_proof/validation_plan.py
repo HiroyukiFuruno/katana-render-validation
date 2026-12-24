@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import re
 
-from plan import Plan
+from plan import Plan, RUST
 
 
 SHA40 = re.compile(r"^[0-9a-f]{40}$")
 PYTHON_313 = ("python3", "3.13.")
 BUN = ("bun", "1.4.5")
-RUST = (("rustc", "1.100.1"), ("cargo", "1.100.1"))
 
 
 def _commands(stem: str, base: str) -> tuple[tuple[str, tuple[str, ...]], ...]:

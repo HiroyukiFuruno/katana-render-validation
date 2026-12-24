@@ -24,7 +24,7 @@ REVIEWED = {
     ("katana-render-mermaid", "mermaid-rust-facts"):
         "2fe6d4d3b34a66ad50acbb649099f3c72c180e5d377a252b53a1899b2efb60a2",
     ("katana-svg-engine", "svg-engine"):
-        "dbd382084256960d3b6e24c0a62e88a1df1232c01b8ce6349f118838f3b9adcf",
+        "4c7f11349973c23b3f0b7e9fce63e275a7a28b0c87ebbf47a203c7321f873190",
     ("katana-render-support", "runtime-support"):
         "18e4ffbc361a6eaa10dbcd1cd88210c41133339b6efb421704f3f0ccab3aac6f",
     ("katana-render-contract", "contract"):
@@ -38,7 +38,7 @@ REVIEWED = {
     ("katana-render-mathjax", "mathjax"):
         "a6f582e856c57ae82fcf14ecec819ba9fdbc62bd4a657259584598aa1cfb222c",
     ("katana-render-drawio", "drawio"):
-        "fb014b6e6b40b220eac5b3f24a3d92d52041e63ca093232f6e8e08aea8222d2a",
+        "7bea776fceb99f3c853dd4761d0175692d116b041741e8be543df9e465daf997",
     ("katana-render-plantuml", "plantuml"):
         "8ac5abe949ac495680948155b2de912dfae523c8118c9250fb761d27a70c2e54",
 }

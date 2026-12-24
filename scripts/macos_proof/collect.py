@@ -25,7 +25,7 @@ from plan import BROWSER, FACTS, Plan, check_workflow, plan_for
 from receipt import accepted, body
 from score_receipt import scoring
 from test_counts import check_test_counts
-from tool_identity import tool_identity
+from tool_identity import rust_environment, tool_identity
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
 from local_review_lock import review_lock
@@ -44,6 +44,13 @@ def inspect_source(scope: dict) -> None:
         raise ValueError("unexpected local workflow content")
 
 
+def workspace_environment(plan: Plan, scope: dict, env: dict[str, str]) -> dict[str, str]:
+    # 採点だけが一時作業先へ移る。通常検査は実際の選択版を照合し、コンパイラ設定を注入しない。
+    if scoring(scope) or drawio_projection.applies(scope):
+        return rust_environment(plan, env)
+    return env
+
+
 def measure(plan: Plan, scope: dict, dest: Path, baseline: Path | None) -> dict:
     root = Path.cwd()
     if platform.system() != "Darwin" or platform.machine() != "arm64":
@@ -55,10 +62,10 @@ def measure(plan: Plan, scope: dict, dest: Path, baseline: Path | None) -> dict:
     env.update(CI="true", PYTHONDONTWRITEBYTECODE="1")
     if "java" in dict(plan.tools):
         bind_java_home(env)
+    env = workspace_environment(plan, scope, env)
     is_score = scoring(scope)
     if is_score:
-        from mermaid_score import activate_launchers, score_environment
-        env = score_environment(plan, env)
+        from mermaid_score import activate_launchers
     expected = plan.expected(scope)
     inspect_source(scope)
     tools = tool_identity(plan, env)
