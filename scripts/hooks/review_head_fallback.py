@@ -44,10 +44,13 @@ def _formal_time(reviews: list[object], head: str, marker: datetime) -> list[dat
         if item.get("commit_id") != head or item.get("state") != "COMMENTED":
             continue
         body = item.get("body")
-        if not isinstance(body, str) or "<!-- codex-review-receipt:v1 -->" not in body:
+        if not isinstance(body, str):
             continue
-        commits = re.findall(r"(?m)^\*\*Reviewed commit:\*\* `([0-9a-f]{7,40})`\s*$", body)
-        if len(commits) == 1 and head.startswith(commits[0]):
+        clean = re.fullmatch(
+            r"<!-- codex-review-receipt:v1 -->\n\n"
+            r"Codex Review: Didn't find any major issues\.(?: [^<>\r\n]{1,160})?\n\n"
+            r"\*\*Reviewed commit:\*\* `([0-9a-f]{10,40})`\n?", body)
+        if clean is not None and head.startswith(clean.group(1)):
             submitted = timestamp(item.get("submitted_at"))
             if submitted > marker:
                 accepted.append(submitted)

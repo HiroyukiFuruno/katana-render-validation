@@ -68,6 +68,9 @@ class ReviewReceiptTest(unittest.TestCase):
         formal = {"user": BOT, "commit_id": HEAD, "state": "COMMENTED", "body": receipt,
                   "submitted_at": "2026-01-01T00:02:00Z"}
         self.assertIsNotNone(latest_final_receipt([marker], [formal], PULL, HEAD))
+        finding = ('<!-- codex-review-receipt:v1 -->\n\n### Findings\n\n'
+                   f'**Reviewed commit:** `{HEAD[:10]}`')
+        self.assertIsNone(latest_final_receipt([marker], [{**formal, "body": finding}], PULL, HEAD))
         self.assertIsNone(latest_final_receipt([marker], [{**formal, "commit_id": "b" * 40}], PULL, HEAD))
         self.assertIsNone(latest_final_receipt([marker, bot], [], {**PULL, "body": "changed"}, HEAD))
 

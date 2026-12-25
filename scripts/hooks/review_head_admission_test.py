@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 
 from review_head_admission import pull_identity, review_decision
-from review_head_receipts_test import AUTHOR, HEAD, MARKER, PULL, comment, summary
+from review_head_receipts_test import AUTHOR, BOT, HEAD, MARKER, PULL, comment, summary
 from review_head_threads_test import page
 from review_head_types import ReviewAdmissionError
 
@@ -58,6 +58,16 @@ class ReviewAdmissionTest(unittest.TestCase):
         with self.assertRaises(ReviewAdmissionError):
             review_decision([comment(summary(), identity={"login": "fake", "type": "Bot"})], [],
                             [page([], False, None)], PULL_DATA, HEAD)
+
+    def test_formal_findings_do_not_override_unresolved_summary(self) -> None:
+        marker = comment(MARKER, identity=AUTHOR, identifier=3, when="2026-01-01T00:00:00Z")
+        unresolved = comment(summary(unresolved="true"), identifier=5, when="2026-01-01T00:01:00Z")
+        review = {"id": 8, "user": BOT, "state": "COMMENTED", "commit_id": HEAD,
+                  "body": '<!-- codex-review-receipt:v1 -->\n\n### Findings\n\n'
+                          f'**Reviewed commit:** `{HEAD[:10]}`',
+                  "submitted_at": "2026-01-01T00:02:00Z"}
+        with self.assertRaises(ReviewAdmissionError):
+            review_decision([marker, unresolved], [review], [page([], False, None)], PULL_DATA, HEAD)
 
 
 if __name__ == "__main__":
