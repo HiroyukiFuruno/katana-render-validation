@@ -69,12 +69,15 @@ class _Loader(Protocol):
 
 
 class _ReviewCli(Protocol):
-    def verify(self, target_root: Path, github_cli: Path, github_cli_sha256: str, tool_sha256: str,
+    def verify(self, target_root: Path, github_cli: Path, github_cli_sha256: str, git_executable: Path,
+               git_sha256: str, tool_sha256: str,
                repository_id: int, pull_request: int, base_sha: str, head_sha: str,
                purpose: str) -> dict[str, object]: ...
 
     def require_checkout(self, root: Path, head: str, repository: str | None = None, *,
-                         verify_source: bool = False) -> int | None: ...
+                         git_executable: Path, verify_source: bool = False) -> int | None: ...
+
+    def require_git(self, path: Path, expected_sha256: str, target_root: Path) -> None: ...
 
 
 def _load_verified_cli(directory: Path, sources: dict[str, bytes]) -> _ReviewCli:
@@ -104,6 +107,8 @@ def main() -> int:
     parser.add_argument("--tool-source-sha256", required=True)
     parser.add_argument("--github-cli", type=Path, required=True)
     parser.add_argument("--github-cli-sha256", required=True)
+    parser.add_argument("--git-executable", type=Path, required=True)
+    parser.add_argument("--git-sha256", required=True)
     args = parser.parse_args()
     try:
         script = Path(__file__).resolve(strict=True)
@@ -112,11 +117,12 @@ def main() -> int:
         if digest != args.tool_source_sha256:
             raise ValueError("trusted review tool source differs")
         cli = _load_verified_cli(directory, sources)
-        result = cli.verify(args.target_root, args.github_cli, args.github_cli_sha256, digest,
+        result = cli.verify(args.target_root, args.github_cli, args.github_cli_sha256,
+                            args.git_executable, args.git_sha256, digest,
                             args.repository_id, args.pull_request, args.base_sha, args.head_sha, args.purpose)
         expected = {"repositoryId", "repository", "pullRequest", "baseSha", "headSha", "purpose",
                     "reviewSnapshotSha256", "toolSourceSha256", "reviewComplete", "unresolvedThreads",
-                    "changesRequested", "verifiedSourceFiles", "githubCliSha256", "ignoredInputsVerified"}
+                    "changesRequested", "verifiedSourceFiles", "githubCliSha256", "gitSha256", "ignoredInputsVerified"}
         if (set(result) != expected or type(result.get("repositoryId")) is not int
                 or result.get("repositoryId") != args.repository_id
                 or type(result.get("pullRequest")) is not int or result.get("pullRequest") != args.pull_request
@@ -124,6 +130,7 @@ def main() -> int:
                 or result.get("headSha") != args.head_sha or result.get("purpose") != args.purpose
                 or result.get("toolSourceSha256") != args.tool_source_sha256
                 or result.get("githubCliSha256") != args.github_cli_sha256
+                or result.get("gitSha256") != args.git_sha256
                 or result.get("ignoredInputsVerified") is not False
                 or result.get("reviewComplete") is not True or type(result.get("unresolvedThreads")) is not int
                 or result.get("unresolvedThreads") != 0 or type(result.get("changesRequested")) is not int
@@ -134,7 +141,10 @@ def main() -> int:
                 or re.fullmatch(r"[0-9a-f]{64}", cast(str, result["reviewSnapshotSha256"])) is None):
             raise ValueError("review admission subprocess result differs")
         measure_tool(directory, args.target_root, args.tool_source_sha256, sys.flags.isolated)
-        cli.require_checkout(args.target_root, args.head_sha, cast(str, result["repository"]))
+        cli.require_git(args.git_executable, args.git_sha256, args.target_root)
+        cli.require_checkout(args.target_root, args.head_sha, cast(str, result["repository"]),
+                             git_executable=args.git_executable)
+        cli.require_git(args.git_executable, args.git_sha256, args.target_root)
     except (OSError, ValueError, ImportError, SyntaxError, TypeError):
         print("review admission failed", file=sys.stderr)
         return 1

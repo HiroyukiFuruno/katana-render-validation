@@ -62,12 +62,12 @@ class TrustedRunnerTest(unittest.TestCase):
                                     "baseSha": base, "headSha": head, "purpose": "validation",
                                     "reviewSnapshotSha256": "c" * 64, "toolSourceSha256": self.digest,
                                     "reviewComplete": True, "unresolvedThreads": 0, "changesRequested": 0,
-                                    "verifiedSourceFiles": 1, "githubCliSha256": "d" * 64,
+                                    "verifiedSourceFiles": 1, "githubCliSha256": "d" * 64, "gitSha256": "e" * 64,
                                     "ignoredInputsVerified": False}
         argv = ["runner", "--repository-id", "7", "--pull-request", "9", "--base-sha", base,
                 "--head-sha", head, "--purpose", "validation", "--target-root", str(self.target),
                 "--tool-source-sha256", self.digest, "--github-cli", "/trusted/gh",
-                "--github-cli-sha256", "d" * 64]
+                "--github-cli-sha256", "d" * 64, "--git-executable", "/trusted/git", "--git-sha256", "e" * 64]
         cli = MagicMock()
         cli.verify.return_value = result
         output = io.StringIO()
@@ -79,7 +79,7 @@ class TrustedRunnerTest(unittest.TestCase):
         self.assertEqual(json.loads(output.getvalue()), result)
         loader.assert_called_once()
         cli.verify.assert_called_once()
-        cli.require_checkout.assert_called_once_with(self.target, head, "owner/repo")
+        cli.require_checkout.assert_called_once_with(self.target, head, "owner/repo", git_executable=Path("/trusted/git"))
         cli.verify.return_value = {**result, "headSha": "d" * 40}
         errors = io.StringIO()
         with (patch.object(sys, "argv", argv), patch.object(sys, "flags", IsolatedFlags(sys.flags)),

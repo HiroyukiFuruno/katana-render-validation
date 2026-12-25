@@ -51,7 +51,8 @@ class ReviewToolPackageTest(unittest.TestCase):
                  "--repository-id", "7", "--pull-request", "9", "--base-sha", "a" * 40,
                  "--head-sha", "b" * 40, "--purpose", "validation", "--target-root", str(target),
                  "--tool-source-sha256", digest, "--github-cli", str(executable),
-                 "--github-cli-sha256", executable_sha],
+                 "--github-cli-sha256", executable_sha, "--git-executable", str(executable),
+                 "--git-sha256", executable_sha],
                 capture_output=True, text=True, check=False,
             )
             self.assertEqual(result.returncode, 1)

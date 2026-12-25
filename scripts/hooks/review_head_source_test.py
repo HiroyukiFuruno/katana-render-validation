@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -9,6 +10,8 @@ from pathlib import Path
 from review_head_checkout import _git
 from review_head_source import verify_tracked_tree
 from review_head_types import ReviewAdmissionError
+
+GIT = Path(shutil.which("git") or "").resolve(strict=True)
 
 
 def git(root: Path, *arguments: str) -> str:
@@ -28,7 +31,7 @@ class ReviewSourceTest(unittest.TestCase):
         git(self.root, "add", ".")
         git(self.root, "commit", "-qm", "initial")
         self.head = git(self.root, "rev-parse", "HEAD")
-        self.tree = _git(self.root, "ls-tree", "-r", "-z", self.head)
+        self.tree = _git(self.root, GIT, "ls-tree", "-r", "-z", self.head)
 
     def tearDown(self) -> None:
         self.temporary.cleanup()
@@ -58,7 +61,7 @@ class ReviewSourceTest(unittest.TestCase):
         git(self.root, "add", "link")
         git(self.root, "commit", "-qm", "link")
         head = git(self.root, "rev-parse", "HEAD")
-        tree = _git(self.root, "ls-tree", "-r", "-z", head)
+        tree = _git(self.root, GIT, "ls-tree", "-r", "-z", head)
         self.assertEqual(verify_tracked_tree(self.root, tree), 2)
         link.unlink()
         link.symlink_to("other")

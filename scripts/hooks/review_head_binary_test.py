@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from review_head_binary import require_github_cli
+from review_head_binary import require_git, require_github_cli
 from review_head_types import ReviewAdmissionError
 
 
@@ -26,10 +26,13 @@ class GithubCliIdentityTest(unittest.TestCase):
 
     def test_accepts_exact_external_binary(self) -> None:
         require_github_cli(self.binary, self.digest, self.target)
+        require_git(self.binary, self.digest, self.target)
 
     def test_rejects_changed_content_and_wrong_digest(self) -> None:
         with self.assertRaises(ReviewAdmissionError):
             require_github_cli(self.binary, "0" * 64, self.target)
+        with self.assertRaises(ReviewAdmissionError):
+            require_git(self.binary, "0" * 64, self.target)
         self.binary.write_bytes(b"different executable")
         with self.assertRaises(ReviewAdmissionError):
             require_github_cli(self.binary, self.digest, self.target)
