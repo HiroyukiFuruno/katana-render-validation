@@ -1,6 +1,6 @@
 # Linux 検証用フォント
 
-[SVG のカバレッジ検査](https://github.com/HiroyukiFuruno/katana-svg-engine/actions/runs/51582179367/job/159439665331) では、ジョブの 3,585 秒のうち、Ubuntu パッケージの導入に 3,070 秒、検査に 489 秒かかった。[同じコミットの別ジョブ](https://github.com/HiroyukiFuruno/katana-svg-engine/actions/runs/51582179527/job/159426824561) では導入が 11 秒で済んでいる。毎回のミラーの応答時間に左右されるのを避けるため、大きなフォントをイメージ作成時に取得する。
+[SVG のカバレッジ検査](https://github.com/yukiyukiyukihiro/katana-svg-engine/actions/runs/51582179367/job/159439665331) では、ジョブの 3,585 秒のうち、Ubuntu パッケージの導入に 3,070 秒、検査に 489 秒かかった。[同じコミットの別ジョブ](https://github.com/yukiyukiyukihiro/katana-svg-engine/actions/runs/51582179527/job/159426824561) では導入が 11 秒で済んでいる。毎回のミラーの応答時間に左右されるのを避けるため、大きなフォントをイメージ作成時に取得する。
 
 | タグ | 用途 |
 | --- | --- |
@@ -32,6 +32,6 @@ bash images/linux-fonts/build.sh "$packages" "$repository:$revision"
 3. ホスト検査では `bash images/linux-fonts/install.sh "$archive_image"` を使用する。引数には `docker.io/<namespace>/katana-render-fonts@sha256:<digest>` の形式で配布物用イメージを指定する。Fontconfig と開発ライブラリはホスト側で用意する。
 4. 取得済みイメージのないランナーで、取得・展開・書体の選択確認までの実時間と、同じ検査の結果を記録する。OS 固有の検証証跡を別の OS に転用しない。
 
-GitHub Actions では Ubuntu 26.04 x64 のホストで `HiroyukiFuruno/katana-render-validation/.github/actions/linux-fonts@<commit>` を呼ぶ。Mac 検査の証跡を扱う場合は `macos-proof` と同じコミットを指定する。処理は開発ライブラリの有無を確認し、[公開イメージ](https://hub.docker.com/r/yukiyukiyukihiro/katana-render-fonts/tags)からパッケージを取り出す。取得したコンテナは起動しない。導入スクリプト、照合用の SHA-256、配布物用イメージのダイジェストはすべてレビュー済みの同一コミットで管理する。
+GitHub Actions では Ubuntu 26.04 x64 のホストで `yukiyukiyukihiro/katana-render-validation/.github/actions/linux-fonts@<commit>` を呼ぶ。Mac 検査の証跡を扱う場合は `macos-proof` と同じコミットを指定する。処理は開発ライブラリの有無を確認し、[公開イメージ](https://hub.docker.com/r/yukiyukiyukihiro/katana-render-fonts/tags)からパッケージを取り出す。取得したコンテナは起動しない。導入スクリプト、照合用の SHA-256、配布物用イメージのダイジェストはすべてレビュー済みの同一コミットで管理する。
 
 更新時は新しいタグの匿名取得と内容の照合を終えてから、共通 Action の `image` の既定値を新しいダイジェストへ更新する。Ubuntu のパッケージを更新した場合は旧版の照合情報と混ぜず、切り替え前のコミットを利用中のリポジトリに対して以前のタグも維持する。
