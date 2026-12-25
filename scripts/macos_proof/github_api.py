@@ -25,7 +25,7 @@ class Request:
     checkout: str = ""
 
     def __post_init__(self) -> None:
-        if not re.fullmatch(r"HiroyukiFuruno/katana-[a-z-]+", self.repo):
+        if not re.fullmatch(r"yukiyukiyukihiro/katana-[a-z-]+", self.repo):
             raise ValueError("unknown owner")
         if not re.fullmatch(r"\.github/workflows/[a-z0-9-]+\.yml", self.workflow):
             raise ValueError("invalid workflow")
@@ -43,7 +43,7 @@ class Request:
 
 class Repository:
     def __init__(self, name: str) -> None:
-        if not re.fullmatch("HiroyukiFuruno/katana-[a-z-]+", name):
+        if not re.fullmatch("yukiyukiyukihiro/katana-[a-z-]+", name):
             raise ValueError("untrusted repository")
         self.name = name
 
@@ -97,7 +97,7 @@ class Repository:
         if len(content) != descriptor["size"] or not content:
             raise ValueError("incomplete workflow")
         scope.update(workflow=request.workflow, workflow_sha256=hashlib.sha256(content).hexdigest())
-        if self.name != "HiroyukiFuruno/katana-render-validation":
+        if self.name != "yukiyukiyukihiro/katana-render-validation":
             verify_consumer(scope, content)
             if scoring(scope):
                 check_steps(self, scope)

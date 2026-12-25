@@ -20,7 +20,7 @@ PROCEDURE = {
 
 def applies(scope: dict) -> bool:
     return (scope.get("repo"), scope.get("workflow")) == (
-        "HiroyukiFuruno/katana-render-drawio", ".github/workflows/drawio.yml",
+        "yukiyukiyukihiro/katana-render-drawio", ".github/workflows/drawio.yml",
     )
 
 

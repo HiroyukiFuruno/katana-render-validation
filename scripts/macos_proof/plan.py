@@ -36,7 +36,7 @@ VERIFIED_WORKFLOWS = {
 
 
 def check_workflow(scope: dict) -> None:
-    name = scope["repo"].removeprefix("HiroyukiFuruno/")
+    name = scope["repo"].removeprefix("yukiyukiyukihiro/")
     # 外部リポジトリはRepository.readが取得した原本と照合する。
     if (name, Path(scope["workflow"]).stem) in REVIEWED:
         return
@@ -108,8 +108,8 @@ NATIVE = {
 
 
 def plan_for(repository: str, workflow: str, *, base: str = "") -> Plan:
-    repo = repository.removeprefix("HiroyukiFuruno/")
-    if repository != "HiroyukiFuruno/" + repo:
+    repo = repository.removeprefix("yukiyukiyukihiro/")
+    if repository != "yukiyukiyukihiro/" + repo:
         raise ValueError("unregistered repository")
     if (repo, workflow) == SCORE:
         from mermaid_score import score_plan

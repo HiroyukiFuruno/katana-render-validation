@@ -13,7 +13,7 @@ from plan import SCORE
 
 
 def scoring(scope: dict) -> bool:
-    return (scope.get("repo"), scope.get("workflow")) == ("HiroyukiFuruno/" + SCORE[0], SCORE[1])
+    return (scope.get("repo"), scope.get("workflow")) == ("yukiyukiyukihiro/" + SCORE[0], SCORE[1])
 
 
 def additional_fields(payload: dict) -> set[str]:

@@ -87,7 +87,7 @@ def measure(plan: Plan, scope: dict, dest: Path, baseline: Path | None) -> dict:
                 setup.update(__CARGO_TEMPORARY_BUILD_DIR_NEW_LAYOUT_OPT_OUT="1", RUSTFLAGS="-D warnings",
                              PYTHONPATH=os.pathsep.join(map(str, paths)))
             # 両ownerのJustfileは出力先をソース直下に固定しているため、専用の検査領域に閉じ込める。
-            repo = scope["repo"].removeprefix("HiroyukiFuruno/")
+            repo = scope["repo"].removeprefix("yukiyukiyukihiro/")
             with ExitStack() as stack:
                 work = root
                 if is_score:
@@ -159,7 +159,7 @@ def collect(args: argparse.Namespace) -> None:
     if not int(time.time()) - 86400 <= payload["start"] <= payload["end"] <= int(time.time()):
         raise ValueError("expired evidence")
     who = json.loads(subprocess.check_output(["gh", "api", "--hostname", "github.com", "user"]))
-    if who["login"] != "HiroyukiFuruno" or who["type"] != "User":
+    if who["login"] != "yukiyukiyukihiro" or who["type"] != "User":
         raise ValueError("publication requires the owner")
     result = subprocess.check_output(
         ["gh", "api", "--hostname", "github.com", f"repos/{args.repo}/issues/{args.pr}/comments",

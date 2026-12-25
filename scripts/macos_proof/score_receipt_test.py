@@ -16,7 +16,7 @@ from score_receipt import SCORE_BLOBS, check_steps
 from verify import reusable
 
 
-REPO = "HiroyukiFuruno/" + SCORE[0]
+REPO = "yukiyukiyukihiro/" + SCORE[0]
 WORKFLOW = SCORE[1]
 BASE = "c" * 40
 

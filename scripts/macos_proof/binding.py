@@ -6,7 +6,7 @@ import re
 
 
 _SHA = re.compile(r"[0-9a-f]{40}\Z")
-_OWNER = "HiroyukiFuruno/"
+_OWNER = "yukiyukiyukihiro/"
 
 
 def _text(value: object, label: str) -> str:
@@ -37,7 +37,7 @@ def _object(value: object, label: str) -> dict[str, object]:
 def _repo(value: object, label: str) -> str:
     value = _text(value, label)
     if not value.startswith(_OWNER) or value.count("/") != 1:
-        raise ValueError(f"{label} must be a HiroyukiFuruno repository")
+        raise ValueError(f"{label} must be a yukiyukiyukihiro repository")
     return value
 
 
@@ -47,7 +47,7 @@ def _repository(row: dict[str, object], label: str) -> str:
 
 
 def _branch(repo: str) -> str:
-    return "master" if repo == "HiroyukiFuruno/katana-render-runtime" else "main"
+    return "master" if repo == "yukiyukiyukihiro/katana-render-runtime" else "main"
 
 
 def _check_pr(repo: str, number: int, pr: dict[str, object]) -> tuple[str, str, str]:

@@ -6,13 +6,14 @@ from consumer_workflow import REVIEWED, reviewed_digest, verify_consumer
 from plan import BROWSER, SCORE, FACTS, plan_for
 
 
-WORKFLOW = b"        uses: HiroyukiFuruno/katana-render-validation/.github/actions/macos-proof@" + b"a" * 40
+WORKFLOW = b"        uses: yukiyukiyukihiro/katana-render-validation/.github/actions/macos-proof@" + b"a" * 40
+LEGACY_WORKFLOW = WORKFLOW.replace(b"yukiyukiyukihiro", b"HiroyukiFuruno")
 CONTENT = WORKFLOW + b"\n      - run: cargo test --locked\n"
 
 
 def scope(content):
     return {
-        "repo": "HiroyukiFuruno/katana-render-contract",
+        "repo": "yukiyukiyukihiro/katana-render-contract",
         "workflow": ".github/workflows/contract.yml",
         "workflow_sha256": hashlib.sha256(content).hexdigest(),
     }
@@ -21,7 +22,7 @@ def scope(content):
 class ConsumerWorkflows(unittest.TestCase):
     def test_html_native_plan_covers_rust_only(self):
         self.assertIn(("katana-render-html", "html-native"), REVIEWED)
-        plan = plan_for("HiroyukiFuruno/katana-render-html", ".github/workflows/html-native.yml")
+        plan = plan_for("yukiyukiyukihiro/katana-render-html", ".github/workflows/html-native.yml")
         self.assertEqual(plan.commands, (
             ("format", ("cargo", "fmt", "--all", "--", "--check")),
             ("clippy", ("cargo", "clippy", "--locked", "--all-targets", "--all-features", "--", "-D", "warnings")),
@@ -30,10 +31,17 @@ class ConsumerWorkflows(unittest.TestCase):
 
     def test_only_exact_action_commit_may_change_at_registration(self):
         cases = [b"", WORKFLOW.replace(b"a" * 40, b"main"), WORKFLOW + b"\n" + WORKFLOW,
-                 WORKFLOW.replace(b"HiroyukiFuruno", b"another")]
+                 WORKFLOW.replace(b"yukiyukiyukihiro", b"another")]
         for raw in cases:
             with self.subTest(raw=raw), self.assertRaises(ValueError):
                 reviewed_digest(raw)
+
+    def test_legacy_owner_keeps_reviewed_digest_and_new_owner_is_usable(self):
+        self.assertEqual(reviewed_digest(LEGACY_WORKFLOW), reviewed_digest(WORKFLOW))
+        key = ("katana-render-contract", "contract")
+        legacy_content = CONTENT.replace(WORKFLOW, LEGACY_WORKFLOW)
+        with patch.dict(REVIEWED, {key: reviewed_digest(legacy_content)}):
+            verify_consumer(scope(legacy_content), legacy_content)
 
     def test_bind_exact_source_and_registration(self):
         key = ("katana-render-contract", "contract")
@@ -73,7 +81,7 @@ class ConsumerWorkflows(unittest.TestCase):
     def test_registered_groups_are_supported(self):
         for repo, stem in REVIEWED:
             path = f".github/workflows/{stem}.yml"
-            plan = plan_for("HiroyukiFuruno/" + repo, path, base="a" * 40)
+            plan = plan_for("yukiyukiyukihiro/" + repo, path, base="a" * 40)
             if FACTS.get(repo) == path or (repo, path) in {BROWSER, SCORE}:
                 self.assertIn("bun-install", dict(plan.commands))
                 self.assertIn("just", dict(plan.tools))
