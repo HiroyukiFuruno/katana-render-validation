@@ -97,13 +97,21 @@ fn resource_load(value: &syn::Expr, file: &syn::File) -> bool {
 }
 
 fn require_split_bundled_script(file: &syn::File, value: &syn::Expr) -> bool {
-    if !matches!(value, syn::Expr::Call(call)
-        if path_name_from_expr(&call.func) == "crate::markdown::mathjax_renderer::bundled_script"
-            && call.args.is_empty())
-    {
+    let syn::Expr::Call(call) = value else {
+        return false;
+    };
+    if !call.args.is_empty() {
         return false;
     }
-    split_script::require_bundled_script(file)
+    match path_name_from_expr(&call.func).as_str() {
+        "crate::markdown::mathjax_renderer::MathJaxRendererOps::bundled_script" => {
+            split_script::require_bundled_method(file)
+        }
+        "crate::markdown::mathjax_renderer::bundled_script" => {
+            split_script::require_bundled_script(file)
+        }
+        _ => false,
+    }
 }
 
 fn require_resource_error(file: &syn::File) -> Result<(), String> {

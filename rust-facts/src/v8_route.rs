@@ -1,8 +1,11 @@
 use super::consumer::{local, require_direct_call};
 use super::source::{RUST_INPUTS, Source, call, ident, record_fact};
+pub(crate) use evaluation::Evaluation;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use syn::spanned::Spanned;
+
+#[path = "v8_evaluation.rs"]
+mod evaluation;
 
 #[path = "mermaid_classic_capture.rs"]
 pub(super) mod capture;
@@ -18,17 +21,18 @@ pub(super) fn inspect_v8_compile(
     facts: &mut Vec<Value>,
 ) -> Result<(), String> {
     let path = RUST_INPUTS[DIAGRAM_JS_RUNTIME_INPUT_INDEX];
-    inspect_evaluation(&sources[path], path, facts)?;
+    let source = &sources[path];
+    inspect_block(source, path, Evaluation::standalone(&source.ast)?, facts)?;
     super::v8_compile::inspect_compiler_helper(sources, facts)
 }
 
-pub(super) fn inspect_evaluation(
+fn inspect_block(
     source: &Source,
     path: &str,
+    evaluate: Evaluation<'_>,
     facts: &mut Vec<Value>,
 ) -> Result<(), String> {
-    let evaluate = super::source::free_function(&source.ast, "evaluate")?;
-    let projected = capture::evaluate(&evaluate.block)?;
+    let projected = capture::evaluate(evaluate.block)?;
     let block = &projected;
     require_local_method(block, 0, "script_code", "as_ref", "script.code")?;
     require_required_allocation(block, 1, "source", "SOURCE_ALLOC_ERR", "script_code")?;
@@ -43,7 +47,7 @@ pub(super) fn inspect_evaluation(
             ("FILENAME_ALLOC_ERR", "filename allocation failed"),
         ],
     )?;
-    record_fact(facts, "v8-compile-order", path, evaluate.span());
+    record_fact(facts, "v8-compile-order", path, evaluate.span);
     Ok(())
 }
 

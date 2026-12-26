@@ -36,7 +36,7 @@ pub(super) fn trait_method<'a>(
     )
 }
 
-fn matching_methods<'a>(
+pub(super) fn matching_methods<'a>(
     file: &'a syn::File,
     owner: &str,
     trait_name: Option<&str>,
@@ -44,28 +44,16 @@ fn matching_methods<'a>(
 ) -> Vec<&'a syn::ImplItemFn> {
     file.items
         .iter()
-        .filter_map(|item| impl_method(item, owner, trait_name, name))
+        .filter_map(|item| match item {
+            syn::Item::Impl(item) if impl_matches(item, owner, trait_name) => Some(item),
+            _ => None,
+        })
+        .flat_map(|implementation| &implementation.items)
+        .filter_map(|member| match member {
+            syn::ImplItem::Fn(function) if function.sig.ident == name => Some(function),
+            _ => None,
+        })
         .collect()
-}
-
-fn impl_method<'a>(
-    item: &'a syn::Item,
-    owner: &str,
-    trait_name: Option<&str>,
-    name: &str,
-) -> Option<&'a syn::ImplItemFn> {
-    let syn::Item::Impl(item) = item else {
-        return None;
-    };
-    if !impl_matches(item, owner, trait_name) {
-        return None;
-    }
-    item.items.iter().find_map(|member| {
-        let syn::ImplItem::Fn(function) = member else {
-            return None;
-        };
-        (function.sig.ident == name).then_some(function)
-    })
 }
 
 fn impl_matches(item: &syn::ItemImpl, owner: &str, trait_name: Option<&str>) -> bool {

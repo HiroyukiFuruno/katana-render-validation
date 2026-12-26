@@ -64,7 +64,7 @@ impl RealmInspector {
     ) -> Result<&'a syn::ImplItemFn, String> {
         let render = method(&bridge.ast, "DiagramV8Runtime", "render")?;
         validate_bridge_render(render)?;
-        validate_runtime_context(runtime)?;
+        validate_runtime_context(runtime, execution)?;
         inspect_constructor(execution, "borrowed", "Cow::Borrowed")?;
         inspect_constructor(execution, "owned", "Cow::Owned")?;
         Ok(render)
@@ -96,7 +96,7 @@ fn validate_bridge_render(render: &syn::ImplItemFn) -> Result<(), String> {
     render_scripts(&closure_body.block, 0, "JsRuntime::evaluate")
 }
 
-fn validate_runtime_context(runtime: &Source) -> Result<(), String> {
+fn validate_runtime_context(runtime: &Source, execution: &Source) -> Result<(), String> {
     let context = method(&runtime.ast, "JsRuntime", "with_context")?;
     let block = &context.block;
     if block.stmts.len() != RUNTIME_CONTEXT_STATEMENTS
@@ -113,12 +113,8 @@ fn validate_runtime_context(runtime: &Source) -> Result<(), String> {
     let [Stmt::Expr(delegate, None)] = evaluate.block.stmts.as_slice() else {
         return Err("mermaid-classic-realm:shared-evaluate".into());
     };
-    require_direct_call(
-        delegate,
-        "script_execution::evaluate",
-        &["scope", "script"],
-        REALM,
-    )
+    let target = crate::v8_route::Evaluation::split(&execution.ast)?;
+    target.require_delegate(delegate)
 }
 
 fn initialize(block: &syn::Block, callee: &str, offset: usize) -> Result<(), String> {
