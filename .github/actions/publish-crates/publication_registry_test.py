@@ -69,7 +69,7 @@ class PublicationRegistryTest(PublicationTestSupport):
         with self.assertRaisesRegex(PublicationError, "repository is not registered"):
             load_owner(
                 Path(__file__).with_name("release-owners.json"),
-                "HiroyukiFuruno/katana-diagram-bridge",
+                "yukiyukiyukihiro/katana-diagram-bridge",
             )
 
     def test_published_version_must_match_packaged_bytes(self) -> None:

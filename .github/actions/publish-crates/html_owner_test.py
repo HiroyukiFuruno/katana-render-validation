@@ -5,7 +5,7 @@ import unittest
 import gate
 
 
-REPOSITORY = "HiroyukiFuruno/katana-render-html"
+REPOSITORY = "yukiyukiyukihiro/katana-render-html"
 WORKFLOW = "html-native.yml"
 PULL_ONLY = ("verify-performance", "Native paired HTML time and RSS nonregression", "preflight")
 PULL = {"number": 24, "headSha": "a" * 40, "branch": "release/html"}
