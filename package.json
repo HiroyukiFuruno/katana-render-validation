@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "scripts": {
+    "macos-proof": "python3 -B scripts/macos_proof/collect_all.py --repo yukiyukiyukihiro/katana-render-validation"
+  },
   "exports": {
     "./browser/*": "./scripts/browser/*.ts",
     "./browser-legacy/*": "./scripts/browser-legacy/*.ts",
@@ -21,6 +24,7 @@
     "./native-build/runtime-bundle-tool-fingerprint": "./scripts/native-build/runtime-bundle-tool-fingerprint.ts",
     "./native-build/rust-facts-git-inputs": "./scripts/native-build/rust-facts-git-inputs.ts",
     "./native-build/rust-facts-host": "./scripts/native-build/rust-facts-host.ts",
+    "./native-build/rust-facts-registry-inputs": "./scripts/native-build/rust-facts-registry-inputs.ts",
     "./reference-score/*": "./scripts/reference-score/*.ts",
     "./runtime-module-syntax": "./scripts/runtime-module-syntax/runtime_module_syntax.ts",
     "./shared/cli-options": "./scripts/shared/cli-options.ts",
