@@ -11,7 +11,7 @@ SHA64 = "b" * 64
 
 def expected() -> dict[str, object]:
     return {
-        "repo": "HiroyukiFuruno/katana-render-validation", "pr": 101,
+        "repo": "yukiyukiyukihiro/katana-render-validation", "pr": 101,
         "base": SHA40, "head": "c" * 40, "tree": "d" * 40,
         "workflow": ".github/workflows/macos.yml",
         "workflow_sha256": SHA64, "plan_sha256": "e" * 64,
@@ -34,7 +34,7 @@ def payload() -> dict[str, object]:
 def comment() -> dict[str, object]:
     return {
         "id": 101,
-        "body": body(payload()), "user": {"login": "HiroyukiFuruno", "type": "User"},
+        "body": body(payload()), "user": {"login": "yukiyukiyukihiro", "type": "User"},
         "author_association": "OWNER", "created_at": "1970-01-01T00:18:20Z",
         "updated_at": "1970-01-01T00:18:20Z",
     }
@@ -62,7 +62,7 @@ class ReceiptTests(unittest.TestCase):
     def test_ignores_unrelated_comments_and_accepts_the_single_matching_owner(self) -> None:
         unrelated = {"body": "ordinary discussion", "user": {"login": "someone", "type": "User"}}
         other_owner = dict(comment(), id=102)
-        other_owner["user"] = {"login": "HiroyukiFuruno", "type": "Bot", "id": 1}
+        other_owner["user"] = {"login": "yukiyukiyukihiro", "type": "Bot", "id": 1}
         wrong_workflow = payload()
         wrong_workflow["workflow"] = "other.yml"
         wrong = dict(comment(), id=103)

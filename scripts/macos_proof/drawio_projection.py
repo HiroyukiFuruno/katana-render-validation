@@ -8,6 +8,8 @@ from pathlib import Path, PurePosixPath
 import re
 
 
+import owner_identity
+
 FIXTURES = "tests/fixtures/drawio/"
 BASELINE = FIXTURES + "representative/score-baseline.json"
 SCHEMA = "krr-drawio-native-score-v1"
@@ -20,7 +22,7 @@ PROCEDURE = {
 
 def applies(scope: dict) -> bool:
     return (scope.get("repo"), scope.get("workflow")) == (
-        "HiroyukiFuruno/katana-render-drawio", ".github/workflows/drawio.yml",
+        owner_identity.PREFIX + "katana-render-drawio", ".github/workflows/drawio.yml",
     )
 
 

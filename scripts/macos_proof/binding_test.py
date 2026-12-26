@@ -7,7 +7,7 @@ BASE = "1" * 40
 HEAD = "2" * 40
 TREE = "3" * 40
 PUSH = "4" * 40
-REPO = "HiroyukiFuruno/katana-render-html"
+REPO = "yukiyukiyukihiro/katana-render-html"
 
 
 def pr(*, state="open", draft=False, merge_commit_sha=None):
@@ -63,7 +63,7 @@ class BindingTest(unittest.TestCase):
             make_binding(REPO, 7, push_pr, commit(), event="push", revision=PUSH, base=BASE,
                          merged=commit(PUSH, parents=[BASE, foreign]))
         foreign_pr = pr()
-        foreign_pr["head"]["repo"]["full_name"] = "HiroyukiFuruno/other"
+        foreign_pr["head"]["repo"]["full_name"] = "yukiyukiyukihiro/other"
         with self.assertRaises(ValueError):
             make_binding(REPO, 7, foreign_pr, commit(), event="pull_request", revision=HEAD, base=BASE)
 

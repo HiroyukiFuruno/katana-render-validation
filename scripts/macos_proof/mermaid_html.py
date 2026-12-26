@@ -11,8 +11,10 @@ import sys
 from typing import Iterator
 
 
-HTML_REPOSITORY = "https://github.com/HiroyukiFuruno/katana-render-html.git"
-KRR_REPOSITORY = "https://github.com/HiroyukiFuruno/katana-render-runtime.git"
+import owner_identity
+
+HTML_REPOSITORY = f"https://github.com/{owner_identity.PREFIX}katana-render-html.git"
+KRR_REPOSITORY = f"https://github.com/{owner_identity.PREFIX}katana-render-runtime.git"
 KRR_REFERENCE = "805d199265c015b515af11f3e5db640a59203d04"
 COMMIT_PATTERN = re.compile(r"[0-9a-f]{40}")
 

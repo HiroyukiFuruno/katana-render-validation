@@ -7,6 +7,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+import owner_identity
 from consumer_workflow import REVIEWED
 
 
@@ -21,13 +22,13 @@ VERIFIED_WORKFLOWS = {
     ("katana-render-validation", "runtime-unused"):
         "15a3b265842a427fc8ef4029c2851110be07231fa9b6bcd8237b64dd4ce61ab3",
     ("katana-render-validation", "cargo-capacity-guard"):
-        "f0ef294d938a33e912d022ec1e76248166f330fad0b7e86caecfcc3d81f04993",
+        "340f4cfc5f7bde7fda420076efb63000c233db1f900d3cb3894d6d7318d52631",
     ("katana-render-validation", "native-coverage"):
-        "873a83489d034b3245d6a221436c293e5a4618753933a69a78c84cd786cd067e",
+        "43addda75719238983b5dfd6b31e367ed6ed55674829ad1e62cd65218803ea29",
     ("katana-render-validation", "rust-facts"):
-        "edc1f656a9122e6c6d54ca9f9b6fe3750be50695a603a1cf4f44e79f40408dd3",
+        "68f9fc8687da1ab659ea4c80cf20122e594d6cca7f1eec20b8363bd01c7b43c6",
     ("katana-render-validation", "local-macos-evidence"):
-        "6da709e140c4654c7e94a3476394577e6775627342e07fdf2998dc761f3e73bb",
+        "7cfd73fe3604ffbcf37ac03f6340b861f22438f899e9ad43cb249e7c356b5fc3",
     ("katana-render-validation", "native-process-proof"):
         "48f6a0676e82d976d594ef107cdc07c526cc178de6f24ffcc3a1add23e8c0794",
     ("katana-render-validation", "runtime-module-syntax"):
@@ -36,7 +37,7 @@ VERIFIED_WORKFLOWS = {
 
 
 def check_workflow(scope: dict) -> None:
-    name = scope["repo"].removeprefix("HiroyukiFuruno/")
+    name = scope["repo"].removeprefix(owner_identity.PREFIX)
     # 外部リポジトリはRepository.readが取得した原本と照合する。
     if (name, Path(scope["workflow"]).stem) in REVIEWED:
         return
@@ -108,8 +109,8 @@ NATIVE = {
 
 
 def plan_for(repository: str, workflow: str, *, base: str = "") -> Plan:
-    repo = repository.removeprefix("HiroyukiFuruno/")
-    if repository != "HiroyukiFuruno/" + repo:
+    repo = repository.removeprefix(owner_identity.PREFIX)
+    if repository != owner_identity.PREFIX + repo:
         raise ValueError("unregistered repository")
     if (repo, workflow) == SCORE:
         from mermaid_score import score_plan
