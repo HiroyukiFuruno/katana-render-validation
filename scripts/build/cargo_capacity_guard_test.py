@@ -4859,8 +4859,10 @@ class CoverageDomainUnitTests(unittest.TestCase):
             config.write_text("[nextest]\n")
             (root / "svg").mkdir()
             (root / "html").mkdir()
+            (root / "bridge").mkdir()
             (root / "svg/Cargo.toml").write_text('[package]\nname = "katana-svg-engine"\n')
             (root / "html/Cargo.toml").write_text('[package]\nname = "katana-render-html"\n')
+            (root / "bridge/Cargo.toml").write_text('[package]\nname = "katana-diagram-bridge"\n')
             root_manifest = root / "Cargo.toml"
             fixed_manifest = (
                 '[workspace]\nmembers = ["svg", "html"]\nresolver = "2"\n\n'
@@ -4889,7 +4891,18 @@ class CoverageDomainUnitTests(unittest.TestCase):
                     guard.coverage_selection(root, target, "root", argv, environment, collection=True),
                     ("test", target / "llvm-cov-target"),
                 )
+                bridge_manifest = fixed_manifest.replace(
+                    'members = ["svg", "html"]', 'members = ["svg", "html", "bridge"]'
+                )
+                root_manifest.write_text(bridge_manifest)
+                self.assertEqual(
+                    guard.coverage_selection(root, target, "root", argv, environment, collection=True),
+                    ("test", target / "llvm-cov-target"),
+                )
                 for mutated, reason in (
+                    (bridge_manifest.replace('["svg", "html", "bridge"]', '["html", "svg", "bridge"]'), "fixed members"),
+                    (bridge_manifest.replace('["svg", "html", "bridge"]', '["svg", "html", "bridge", "extra"]'),
+                     "fixed members"),
                     (fixed_manifest.replace('["svg", "html"]', '["svg", "html", "extra"]'), "fixed members"),
                     (fixed_manifest.replace("[profile.krr-coverage]", "[profile.other]"), "fixed pool"),
                     (fixed_manifest.replace("debug = 1", "debug = true"), "fixed pool"),
@@ -4899,6 +4912,10 @@ class CoverageDomainUnitTests(unittest.TestCase):
                         root_manifest.write_text(mutated)
                         with self.assertRaisesRegex(RuntimeError, reason):
                             guard.coverage_selection(root, target, "root", argv, environment, collection=True)
+                root_manifest.write_text(bridge_manifest)
+                (root / "bridge/Cargo.toml").write_text('[package]\nname = "katana-svg-engine"\n')
+                with self.assertRaisesRegex(RuntimeError, "member package names"):
+                    guard.coverage_selection(root, target, "root", argv, environment, collection=True)
                 root_manifest.write_text(fixed_manifest)
                 wrong_remap = dict(environment)
                 wrong_remap["CARGO_ENCODED_RUSTFLAGS"] = (

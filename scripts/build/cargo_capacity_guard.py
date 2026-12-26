@@ -1385,13 +1385,24 @@ def _validate_shared_workspace(root: Path) -> None:
     }
     if json.dumps(document.get("profile"), sort_keys=True) != json.dumps(profile, sort_keys=True):
         raise RuntimeError("shared coverage profile differs from its fixed pool")
-    if document.get("workspace") != {"members": ["svg", "html"], "resolver": "2"}:
+    workspace = document.get("workspace")
+    if workspace not in (
+        {"members": ["svg", "html"], "resolver": "2"},
+        {"members": ["svg", "html", "bridge"], "resolver": "2"},
+    ):
         raise RuntimeError("shared coverage workspace shape differs from its fixed members")
     if document.get("patch") != {"crates-io": {"katana-svg-engine": {"path": "svg"}}}:
         raise RuntimeError("shared coverage requires only the fixed SVG path patch")
     if set(document) != {"workspace", "profile", "patch"}:
         raise RuntimeError("shared coverage root contains unsupported configuration")
-    for directory, package in (("svg", "katana-svg-engine"), ("html", "katana-render-html")):
+    members = workspace["members"]
+    expected_members = {
+        "svg": "katana-svg-engine",
+        "html": "katana-render-html",
+        "bridge": "katana-diagram-bridge",
+    }
+    for directory in members:
+        package = expected_members[directory]
         member_document = _shared_coverage_manifest(root / directory / "Cargo.toml")
         package_document = member_document.get("package")
         if ("workspace" in member_document or "profile" in member_document
