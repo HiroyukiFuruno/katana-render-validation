@@ -7,10 +7,11 @@ import re
 from pathlib import Path
 
 
-# 共通actionは同じ公開コミットで使う。証跡には常に実際の指定を残す。
+# 旧ownerは既存のレビュー済みworkflowとの互換入力としてのみ許可する。
+# 証跡には常に実際の指定を残し、digestではowner移行だけを同一契約として束ねる。
 _ACTION = re.compile(
-    rb"(?m)^(        uses: HiroyukiFuruno/katana-render-validation/\.github/actions/"
-    rb"(macos-proof|linux-fonts)@)([a-f0-9]{40})$"
+    rb"(?m)^(        uses: )(HiroyukiFuruno|yukiyukiyukihiro)"
+    rb"(/katana-render-validation/\.github/actions/(macos-proof|linux-fonts)@)([a-f0-9]{40})$"
 )
 REVIEWED = {
     ("katana-render-html", "html-native"):
@@ -46,17 +47,17 @@ REVIEWED = {
 
 def reviewed_digest(content: bytes) -> str:
     actions = _ACTION.findall(content)
-    names = [name for _, name, _ in actions]
+    names = [name for _, _, _, name, _ in actions]
     if names.count(b"macos-proof") != 1:
         raise ValueError("expected exactly one revision-bound verifier")
-    if names.count(b"linux-fonts") > 1 or len({revision for _, _, revision in actions}) != 1:
+    if names.count(b"linux-fonts") > 1 or len({revision for _, _, _, _, revision in actions}) != 1:
         raise ValueError("expected a single shared validation revision")
-    canonical = _ACTION.sub(lambda m: m[1] + b"0" * 40, content)
+    canonical = _ACTION.sub(lambda m: m[1] + b"HiroyukiFuruno" + m[3] + b"0" * 40, content)
     return hashlib.sha256(canonical).hexdigest()
 
 
 def verify_consumer(scope: dict, content: bytes) -> None:
-    name = scope["repo"].removeprefix("HiroyukiFuruno/")
+    name = scope["repo"].removeprefix("yukiyukiyukihiro/")
     expected = REVIEWED.get((name, Path(scope["workflow"]).stem))
     if not expected or expected != reviewed_digest(content):
         raise ValueError("consumer workflow has not been reviewed")

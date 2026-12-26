@@ -12,7 +12,7 @@ from facts_workspace import facts_workspace
 
 
 LEGACY_BASE = "9958b7ac340bbadd642dbbb58d51866d354e2099"
-SVG_SOURCE = "https://github.com/HiroyukiFuruno/katana-svg-engine.git"
+SVG_SOURCE = "https://github.com/yukiyukiyukihiro/katana-svg-engine.git"
 SVG_COMMIT = "ab6002d8b2a7b3a93eb7a8ea2f1693bd9863cf15"
 
 

@@ -8,7 +8,7 @@ PR の base が先行した場合は最新版を取り込み、影響のある�
 
 ```sh
 rtk proxy python3 -B scripts/macos_proof/collect.py \
-  --repo HiroyukiFuruno/katana-render-validation \
+  --repo yukiyukiyukihiro/katana-render-validation \
   --pr "$PR" --workflow .github/workflows/native-process-proof.yml
 ```
 

@@ -134,7 +134,7 @@ def _time(value: object) -> int:
 
 def _comment_payload(comment: dict[str, object], expected: dict[str, object]) -> dict[str, object]:
     user = comment.get("user")
-    if not isinstance(user, dict) or user.get("login") != "HiroyukiFuruno" or user.get("type") != "User":
+    if not isinstance(user, dict) or user.get("login") != "yukiyukiyukihiro" or user.get("type") != "User":
         raise ValueError("comment author is not the owner")
     if comment.get("author_association") != "OWNER":
         raise ValueError("comment author association is not OWNER")
