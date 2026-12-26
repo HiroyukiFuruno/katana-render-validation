@@ -28,7 +28,7 @@ pub(super) fn inspect_callers(
         let execution = sources
             .get(path)
             .ok_or_else(|| "v8-script:split-input".to_string())?;
-        super::v8_route::inspect_evaluation(execution, path, facts)?;
+        super::v8_route::Evaluation::inspect_split(execution, path, facts)?;
         super::v8_compile::inspect_split_compiler_helper(sources, execution, facts)?;
         super::mermaid_classic_scripts::RealmInspector::require_split_realm(
             &sources[super::source::RUST_INPUTS[V8_RUNTIME_INPUT_INDEX]],

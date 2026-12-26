@@ -161,7 +161,7 @@ fn inspect_script_execution(
             bridge_path,
             facts,
         )?;
-        super::v8_route::inspect_evaluation(execution, SCRIPT_EXECUTION_INPUT, facts)?;
+        super::v8_route::Evaluation::inspect_split(execution, SCRIPT_EXECUTION_INPUT, facts)?;
         super::v8_compile::inspect_split_compiler_helper(sources, execution, facts)
     } else {
         realm::inspect_realm(bridge, facts)?;
