@@ -22,6 +22,7 @@
     "./native-build/rust-facts-git-inputs": "./scripts/native-build/rust-facts-git-inputs.ts",
     "./native-build/rust-facts-host": "./scripts/native-build/rust-facts-host.ts",
     "./reference-score/*": "./scripts/reference-score/*.ts",
+    "./reference-cache/official-reference-cache": "./scripts/reference-cache/official-reference-cache.ts",
     "./runtime-module-syntax": "./scripts/runtime-module-syntax/runtime_module_syntax.ts",
     "./shared/cli-options": "./scripts/shared/cli-options.ts",
     "./runtime-unused/biome": "./scripts/runtime-bundles/runtime-unused-biome.ts",
