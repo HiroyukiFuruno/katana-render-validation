@@ -23,7 +23,7 @@ mod scripts;
 #[path = "mermaid_classic_scripts_unit_tests.rs"]
 mod unit_tests;
 
-pub(super) use realm::require_split_realm;
+pub(crate) use realm::RealmInspector;
 
 pub(super) use helpers::{
     arguments, literal, macro_statement, plain_local, push_entry, script_entry, tail,
@@ -52,6 +52,7 @@ const RENDER_INPUT_INDEX: usize = 5;
 const RESOURCE_LOADER_INPUT_INDEX: usize = 6;
 const BACKEND_INPUT_INDEX: usize = 7;
 const INSTANCE_INPUT_INDEX: usize = 8;
+const LIBRARY_INPUT_INDEX: usize = 4;
 const SCHEMA: &str = "kdr-linter/mermaid-classic-script-facts/v1";
 const SCRIPT_EXECUTION_INPUT: &str = "katana-js-runtime/src/script_execution.rs";
 const RESOURCE_ADAPTER_INPUT: &str =
@@ -85,14 +86,15 @@ fn inspect_root_with(
     read_hash: &mut InputReader<'_, String>,
 ) -> Result<Value, String> {
     let root = super::canonical_root(root)?;
-    let build = super::build_inputs()?;
+    let build = super::BuildInputs::current()?;
     let parser = source::parser_pin(
         &root,
         &build.cargo_lock,
         &build.workspace_manifest,
         &build.linter_manifest,
     )?;
-    let split = super::profile::active()?.source_layout == super::profile::SourceLayout::Split;
+    let split = super::profile::RustFactsOwnerProfile::active()?.source_layout
+        == super::profile::SourceLayout::Split;
     let split_inputs = if split { SPLIT_INPUTS } else { &[] };
     let sources = INPUTS[..RUST_INPUT_COUNT]
         .iter()
@@ -102,7 +104,7 @@ fn inspect_root_with(
     let mut facts = Vec::new();
     let manifest = scripts::inspect_scripts(&sources[INPUTS[SCRIPT_INPUT_INDEX]], &mut facts)?;
     inspect_routes(&sources, &mut facts, split)?;
-    super::sort_facts(&mut facts);
+    crate::fact_report::sort_facts(&mut facts);
     let hashes = INPUTS
         .iter()
         .chain(split_inputs)
@@ -140,11 +142,25 @@ fn inspect_routes(
         &sources[INPUTS[RENDER_INPUT_INDEX]],
         &sources[INPUTS[INSTANCE_INPUT_INDEX]],
     )?;
+    inspect_script_execution(sources, facts, split)
+}
+
+fn inspect_script_execution(
+    sources: &BTreeMap<&str, source::Source>,
+    facts: &mut Vec<Value>,
+    split: bool,
+) -> Result<(), String> {
     let bridge_path = INPUTS[REALM_INPUT_INDEX];
     let bridge = &sources[bridge_path];
     if split {
         let execution = &sources[SCRIPT_EXECUTION_INPUT];
-        realm::inspect_split_realm(bridge, &sources[INPUTS[4]], execution, bridge_path, facts)?;
+        realm::inspect_split_realm(
+            bridge,
+            &sources[INPUTS[LIBRARY_INPUT_INDEX]],
+            execution,
+            bridge_path,
+            facts,
+        )?;
         super::v8_route::inspect_evaluation(execution, SCRIPT_EXECUTION_INPUT, facts)?;
         super::v8_compile::inspect_split_compiler_helper(sources, execution, facts)
     } else {

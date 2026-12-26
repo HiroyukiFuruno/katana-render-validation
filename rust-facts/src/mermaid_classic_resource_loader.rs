@@ -30,24 +30,33 @@ pub(super) fn inspect_split(loader: &Source, adapter: &Source) -> Result<(), Str
     let Expr::Block(body) = callback.body.as_ref() else {
         return Err(format!("{ERROR}:split-loader"));
     };
-    if !ident(
-        &delegate.func,
-        "katana_render_support::runtime_resource_loader::RuntimeResourceLoader::load",
-    ) || delegate.args.len() != 2
-        || !ident(path, "path")
-        || map.method != "map"
-        || map.args.len() != 1
-        || !ident(&map.receiver, "bundled")
-        || callback.capture.is_some()
-        || callback.inputs.len() != 1
-        || !matches!(callback.inputs.first(), Some(Pat::Wild(_)))
-        || !matches!(body.block.stmts.as_slice(), [Stmt::Expr(Expr::Cast(value), None)]
-            if ident(&value.expr, "read_mermaid_bundled") && matches!(value.ty.as_ref(), syn::Type::Path(ty)
-                if ty.qself.is_none() && path_name(&ty.path) == "katana_render_support::runtime_resource_loader::BundledScript"))
-    {
+    if !valid_split_delegate(delegate, path, map, callback, body) {
         return Err(format!("{ERROR}:split-loader"));
     }
     inspect_split_bundled(adapter)
+}
+
+fn valid_split_delegate(
+    delegate: &syn::ExprCall,
+    path: &syn::Expr,
+    map: &syn::ExprMethodCall,
+    callback: &syn::ExprClosure,
+    body: &syn::ExprBlock,
+) -> bool {
+    ident(
+        &delegate.func,
+        "katana_render_support::runtime_resource_loader::RuntimeResourceLoader::load",
+    ) && delegate.args.len() == 2
+        && ident(path, "path")
+        && map.method == "map"
+        && map.args.len() == 1
+        && ident(&map.receiver, "bundled")
+        && callback.capture.is_none()
+        && callback.inputs.len() == 1
+        && matches!(callback.inputs.first(), Some(Pat::Wild(_)))
+        && matches!(body.block.stmts.as_slice(), [Stmt::Expr(Expr::Cast(value), None)]
+            if ident(&value.expr, "read_mermaid_bundled") && matches!(value.ty.as_ref(), syn::Type::Path(ty)
+                if ty.qself.is_none() && path_name(&ty.path) == "katana_render_support::runtime_resource_loader::BundledScript"))
 }
 
 fn inspect_split_bundled(adapter: &Source) -> Result<(), String> {

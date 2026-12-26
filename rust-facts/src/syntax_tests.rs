@@ -1,3 +1,4 @@
+use super::source;
 use super::syntax;
 use syn::parse::Parser;
 
@@ -166,69 +167,7 @@ fn success_render_cases() -> Vec<(&'static str, bool)> {
     ]
 }
 
-const WARNING_RENDER_CASES: &[(&str, bool)] = &[
-    (
-        "RenderOutputFactory::from_raw_string(input, input.source.clone(), warning, runtime)",
-        true,
-    ),
-    (
-        "RenderOutputFactory::from_raw_string(input, input.source.clone(), warning, other_runtime)",
-        false,
-    ),
-    (
-        "RenderOutputFactory::from_raw_string(other, input.source.clone(), warning, runtime)",
-        false,
-    ),
-    (
-        "RenderOutputFactory::from_raw_string(input, other.source.clone(), warning, runtime)",
-        false,
-    ),
-    (
-        "RenderOutputFactory::from_raw_string(input, input.source.clone(), other_warning, runtime)",
-        false,
-    ),
-    (
-        "Err(RenderOutputFactory::from_raw_string(input, input.source.clone(), warning, runtime))",
-        false,
-    ),
-    (
-        "RenderOutputFactory::from_raw_string(input, input.source.clone(), warning)",
-        false,
-    ),
-    (
-        "Other(input, input.source.clone(), warning, runtime)",
-        false,
-    ),
-    ("Ok(input)", false),
-    ("value", false),
-];
-
-#[test]
-fn mathjax_syntax_warning_render_rejects_unverified_ast_shapes()
--> Result<(), Box<dyn std::error::Error>> {
-    assert_cases(WARNING_RENDER_CASES, syntax::require_warning_render)
-}
-
-#[test]
-fn source_lookup_handles_wrapped_calls_and_other_impl_items() -> Result<(), syn::Error> {
-    let call = syn::parse_str::<syn::Expr>("(render(input))")?;
-    assert!(super::source::call(&call).is_some());
-    let group = syn::Expr::Group(syn::ExprGroup {
-        attrs: Vec::new(),
-        group_token: Default::default(),
-        expr: Box::new(syn::parse_str("render(input)")?),
-    });
-    assert!(super::source::call(&group).is_some());
-    let group = syn::Expr::Group(syn::ExprGroup {
-        attrs: Vec::new(),
-        group_token: Default::default(),
-        expr: Box::new(syn::parse_str("request.payload")?),
-    });
-    assert_eq!(
-        super::source::path_name_from_expr(&group),
-        "request.payload"
-    );
-    let file = syn::parse_file("impl Example { const X: usize = 0; fn target() {} }")?;
-    assert!(super::source::method(&file, "Example", "target").is_ok());
-    Ok(())
-}
+#[path = "syntax_tests_source_lookup.rs"]
+mod source_lookup;
+#[path = "syntax_tests_warning_render.rs"]
+mod warning_render;

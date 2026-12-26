@@ -7,6 +7,8 @@ const FILE_LOAD_STATEMENTS: usize = 3;
 mod accessors;
 #[path = "resource_snapshot_guard.rs"]
 mod snapshot_guard;
+#[path = "resource_loader_wrapper.rs"]
+mod wrapper;
 
 pub(crate) struct ResourceLoaderGuard;
 
@@ -29,15 +31,7 @@ impl ResourceLoaderGuard {
         };
         if root.ident != "katana_render_support"
             || module.ident != "runtime_resource_loader"
-            || group.items.len() != 3
-            || !group
-                .items
-                .iter()
-                .zip(["BundledScript", "LoadedResource", "RuntimeResourceLoader"])
-                .all(|(tree, expected)| {
-                    matches!(tree,
-                syn::UseTree::Name(name) if name.ident == expected)
-                })
+            || !wrapper::require_import_group(group)
         {
             return Err("resource-loader:wrapper".into());
         }
@@ -179,24 +173,9 @@ fn require_load_branches(
     require_static_branch(&branch.then_branch, bundled_call, bundled_args)
 }
 
-fn require_static_branch(
-    block: &Block,
-    bundled_call: &str,
-    bundled_args: &[&str],
-) -> Result<(), String> {
-    let [Stmt::Expr(Expr::Call(source), None)] = block.stmts.as_slice() else {
-        return Err("resource-loader:source".into());
-    };
-    if !ident(&source.func, "ResourceSource::Static")
-        || source.args.len() != 1
-        || !matches!(&source.args[0], Expr::Try(value)
-            if super::super::syntax::call_expr_path(&value.expr, bundled_call, bundled_args))
-    {
-        return Err("resource-loader:source".into());
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 #[path = "resource_loader_guard_boundary_tests.rs"]
 mod boundary_tests;
+#[path = "resource_loader_guard_static.rs"]
+mod static_guard;
+use static_guard::require_static_branch;

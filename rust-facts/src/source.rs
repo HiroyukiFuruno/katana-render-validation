@@ -44,8 +44,8 @@ pub(super) struct Source {
 }
 
 pub(super) use super::ast_lookup::{
-    call, call_path, free_function, ident, local, method, path_name, path_name_from_expr,
-    record_fact, trait_method,
+    call, call_path, find_free_function, find_local, free_function, ident, local, method,
+    path_name, path_name_from_expr, record_fact, trait_method,
 };
 
 pub(super) fn source(root: &Path, relative: &str) -> Result<Source, String> {
@@ -182,23 +182,9 @@ fn string_array(value: Option<&toml::Value>) -> Result<Vec<&str>, String> {
         .collect()
 }
 
-fn sha256(bytes: &[u8]) -> String {
-    hex(&Sha256::digest(bytes))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8] = b"0123456789abcdef";
-    bytes
-        .iter()
-        .flat_map(|byte| {
-            [
-                DIGITS[(byte >> HEX_DIGIT_SHIFT) as usize] as char,
-                DIGITS[(byte & HEX_DIGIT_MASK as u8) as usize] as char,
-            ]
-        })
-        .collect()
-}
-
+#[path = "source_hash.rs"]
+mod hash_helpers;
+use hash_helpers::sha256;
 #[cfg(test)]
 #[path = "source_tests.rs"]
 mod ast_linter_source_tests;

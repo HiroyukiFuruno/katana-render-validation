@@ -52,6 +52,7 @@ function contextDiagnostics(
   fs.writeFileSync(path.join(directory, `${name}.stdout`), child.stdout);
   fs.writeFileSync(path.join(directory, `${name}.stderr`), child.stderr);
   assertInput();
+  if (child.exitCode === null) throw new Error("Biome context diagnostic process did not exit");
   const diagnostics = inspectUnusedBiomeReport(
     JSON.parse(fs.readFileSync(report, "utf8")),
     child.exitCode,

@@ -1,4 +1,4 @@
-use super::super::super::source::{call, ident, local, path_name, path_name_from_expr};
+use super::super::super::source::{call, find_local, ident, path_name, path_name_from_expr};
 use super::super::super::syntax::{require_success_render, require_warning_render};
 
 fn digest_as_deref(value: &syn::Expr) -> bool {
@@ -40,7 +40,7 @@ impl OutputGuard {
         if block.block.stmts.len() != 2 {
             return false;
         }
-        let Ok(key) = local(&block.block, 0, "error_key") else {
+        let Some(key) = find_local(&block.block, 0, "error_key") else {
             return false;
         };
         let syn::Expr::Macro(format) = key else {

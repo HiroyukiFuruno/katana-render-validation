@@ -38,7 +38,7 @@ fn require_backend_runtime_path(block: &syn::Block) -> Result<(), String> {
     if block.stmts.len() != RENDER_BLOCK_STMT_COUNT {
         return Err("backend-runtime-path:statement-count".into());
     }
-    require_diagram_block(block)?;
+    helpers::require_diagram_block(block)?;
     if !call_expr_path(
         local(block, PRESET_STATEMENT_INDEX)?,
         "DiagramColorPreset::for_render_input",
@@ -127,7 +127,7 @@ fn require_render_runtime(block: &syn::Block) -> Result<(), String> {
     let Some(syn::Stmt::Local(runtime)) = block.stmts.get(1) else {
         return Err("backend-runtime-path:render-runtime".into());
     };
-    let expected = if crate::profile::active().is_ok_and(|profile| {
+    let expected = if crate::profile::RustFactsOwnerProfile::active().is_ok_and(|profile| {
         profile.source_layout == crate::profile::SourceLayout::Split
             && profile.package_name == "katana-mathjax-rust-facts"
     }) {
@@ -156,62 +156,16 @@ fn require_render_dispatch(block: &syn::Block) -> Result<(), String> {
     if !ident(&dispatch.expr, "result") {
         return Err("backend-runtime-path:render-dispatch".into());
     }
-    let [success, warning] = dispatch.arms.as_slice() else {
-        return Err("backend-runtime-path:render-dispatch".into());
-    };
-    let split = crate::profile::active().is_ok_and(|profile| {
+    let split = crate::profile::RustFactsOwnerProfile::active().is_ok_and(|profile| {
         profile.source_layout == crate::profile::SourceLayout::Split
             && profile.package_name == "katana-mathjax-rust-facts"
     });
-    if !tuple_binding(&success.pat, "Ok", "svg")
-        || if split {
-            !split_output::require_bound_success(&success.body)
-        } else {
-            !resource_route::OutputGuard::require_bound_success(&success.body)
-        }
-        || !tuple_binding(&warning.pat, "Err", "warning")
-        || if split {
-            !split_output::require_bound_warning(&warning.body)
-        } else {
-            !resource_route::OutputGuard::require_bound_warning(&warning.body)
-        }
-    {
-        return Err("backend-runtime-path:render-arm-flow".into());
-    }
-    Ok(())
-}
-
-fn tuple_binding(pattern: &syn::Pat, variant: &str, binding: &str) -> bool {
-    matches!(pattern, syn::Pat::TupleStruct(value) if super::source::path_name(&value.path) == variant && value.elems.len() == 1 && matches!(value.elems.first(), Some(syn::Pat::Ident(value)) if value.ident == binding))
-}
-fn require_diagram_block(block: &syn::Block) -> Result<(), String> {
-    let expression = local(block, 0)?;
-    let syn::Expr::Struct(value) = expression else {
-        return Err("backend-runtime-path:block".into());
-    };
-    if super::source::path_name(&value.path) != "DiagramBlock" || value.fields.len() != 2 {
-        return Err("backend-runtime-path:block".into());
-    }
-    let kind = value
-        .fields
-        .iter()
-        .find(|field| matches!(&field.member, syn::Member::Named(name) if name == "kind"));
-    let source = value
-        .fields
-        .iter()
-        .find(|field| matches!(&field.member, syn::Member::Named(name) if name == "source"));
-    if !kind.is_some_and(|field| {
-        super::source::path_name_from_expr(&field.expr) == "crate::markdown::DiagramKind::MathJax"
-    }) || !source.is_some_and(|field| method_chain(&field.expr, "clone", "input.source"))
-    {
-        return Err("backend-runtime-path:block-fields".into());
-    }
-    Ok(())
-}
-fn method_chain(expression: &syn::Expr, method_name: &str, receiver: &str) -> bool {
-    matches!(expression, syn::Expr::MethodCall(call) if call.method == method_name && call.args.is_empty() && super::source::path_name_from_expr(&call.receiver) == receiver)
+    helpers::require_dispatch_arms(dispatch, split)
 }
 
 #[cfg(test)]
 #[path = "renderer_trait_tests.rs"]
 mod tests;
+
+#[path = "renderer_trait_helpers.rs"]
+mod helpers;

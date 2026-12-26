@@ -111,28 +111,30 @@ fn inspect_root_with_build_inputs(
     Ok(static_report(parser_version, facts, hashes))
 }
 
-pub fn inspect_root_with_profile(
-    root: &Path,
-    owner_profile: profile::RustFactsOwnerProfile,
-    build_inputs: BuildInputs,
-) -> Result<serde_json::Value, String> {
-    profile::install(owner_profile)?;
-    inspect_root_with_build_inputs(root, &build_inputs)
-}
+impl BuildInputs {
+    pub fn inspect_root_with_profile(
+        root: &Path,
+        owner_profile: profile::RustFactsOwnerProfile,
+        build_inputs: BuildInputs,
+    ) -> Result<serde_json::Value, String> {
+        profile::RustFactsOwnerProfile::install(owner_profile)?;
+        inspect_root_with_build_inputs(root, &build_inputs)
+    }
 
-pub(crate) fn build_inputs() -> Result<BuildInputs, String> {
-    if let Some(inputs) = CLI_BUILD_INPUTS.with(|inputs| inputs.borrow().clone()) {
-        return Ok(inputs);
+    fn current() -> Result<BuildInputs, String> {
+        if let Some(inputs) = CLI_BUILD_INPUTS.with(|inputs| inputs.borrow().clone()) {
+            return Ok(inputs);
+        }
+        #[cfg(test)]
+        if let Some(baseline) = env::var_os("KATANA_RUST_FACTS_BASELINE") {
+            return BuildInputs::from_baseline(Path::new(&baseline));
+        }
+        Err("compiled Rust facts build inputs are required".into())
     }
-    #[cfg(test)]
-    if let Some(baseline) = env::var_os("KATANA_RUST_FACTS_BASELINE") {
-        return BuildInputs::from_baseline(Path::new(&baseline));
-    }
-    Err("compiled Rust facts build inputs are required".into())
 }
 
 fn inspect_root(root: &Path) -> Result<serde_json::Value, String> {
-    inspect_root_with_build_inputs(root, &build_inputs()?)
+    inspect_root_with_build_inputs(root, &BuildInputs::current()?)
 }
 
 fn canonical_root(root: &Path) -> Result<PathBuf, String> {
@@ -145,7 +147,7 @@ fn read_sources(root: &Path) -> Result<BTreeMap<&'static str, source::Source>, S
     for path in RUST_INPUTS {
         sources.insert(*path, source::source(root, path)?);
     }
-    let profile = profile::active()?;
+    let profile = profile::RustFactsOwnerProfile::active()?;
     if profile.source_layout == profile::SourceLayout::Split
         && profile.package_name == "katana-mathjax-rust-facts"
     {
@@ -156,201 +158,12 @@ fn read_sources(root: &Path) -> Result<BTreeMap<&'static str, source::Source>, S
     Ok(sources)
 }
 
-fn inspect_facts(
-    sources: &BTreeMap<&'static str, source::Source>,
-) -> Result<Vec<serde_json::Value>, String> {
-    let mut facts = Vec::new();
-    bundle::inspect_scripts(&sources[RUST_INPUTS[2]], &mut facts)?;
-    consumer::inspect_callers(sources, &mut facts)?;
-    let profile = profile::active()?;
-    if profile.source_layout == profile::SourceLayout::Split
-        && profile.package_name == "katana-mathjax-rust-facts"
-    {
-        call_binding::ResourceLoaderGuard::require_split_wrapper(
-            &sources[MATHJAX_SPLIT_WRAPPER_INPUT].ast,
-        )?;
-    }
-    default_route::inspect_overrides(sources, &mut facts)?;
-    sort_facts(&mut facts);
-    Ok(facts)
-}
-
-fn input_hashes(
-    root: &Path,
-    sources: &BTreeMap<&'static str, source::Source>,
-) -> Result<BTreeMap<&'static str, String>, String> {
-    let mut hashes = BTreeMap::new();
-    for (path, source) in sources {
-        hashes.insert(*path, source.sha256.clone());
-    }
-    for path in OPAQUE_INPUTS {
-        hashes.insert(*path, source::opaque_sha256(root, path)?);
-    }
-    Ok(hashes)
-}
-
-fn sort_facts(facts: &mut [serde_json::Value]) {
-    facts.sort_by(|left, right| {
-        left["id"]
-            .as_str()
-            .cmp(&right["id"].as_str())
-            .then(left["path"].as_str().cmp(&right["path"].as_str()))
-    });
-}
-
-fn static_report(
-    parser_version: String,
-    facts: Vec<serde_json::Value>,
-    hashes: BTreeMap<&'static str, String>,
-) -> serde_json::Value {
-    json!({
-        "schema": "kdr-linter/mathjax-static-facts/v1",
-        "status": "verified",
-        "parser": {"crate": "syn", "resolvedVersion": parser_version, "features": ["full", "visit"], "spanLocations": true},
-        "facts": facts,
-        "inputSha256": hashes,
-        "generatedGlobalVerified": false,
-        "overrideContentVerified": false
-    })
-}
-
-/// Runs the analyzer using the manifests embedded by the owner binary at compile time.
-///
-/// # Errors
-/// Returns an error when the profile, source, or analyzed facts are invalid.
-pub fn run_cli(build_inputs: BuildInputs) -> Result<(), String> {
-    let mut args = env::args_os().skip(1).collect::<Vec<_>>();
-    let profile = args.pop().ok_or(CLI_USAGE)?;
-    let bytes = fs::read(profile).map_err(|error| format!("owner-profile-read:{error}"))?;
-    run_cli_arguments(build_inputs, &args, &bytes)
-}
-
-/// Runs the analyzer with the profile embedded in the owner binary.
-///
-/// # Errors
-/// Returns an error when the profile, source, or analyzed facts are invalid.
-pub fn run_cli_with_embedded_profile(
-    build_inputs: BuildInputs,
-    profile: &str,
-) -> Result<(), String> {
-    let args = env::args_os().skip(1).collect::<Vec<_>>();
-    run_cli_arguments(build_inputs, &args, profile.as_bytes())
-}
-
-const CLI_USAGE: &str = "usage: mathjax_consumer_facts [mode] <source> <owner-profile.json>";
-
-fn run_cli_arguments(
-    build_inputs: BuildInputs,
-    args: &[OsString],
-    profile: &[u8],
-) -> Result<(), String> {
-    if CLI_BUILD_INPUTS.with(|current| current.borrow().is_some()) {
-        return Err("a Rust facts invocation is already active".into());
-    }
-    install_profile(profile)?;
-    CLI_BUILD_INPUTS.with(|current| current.borrow_mut().replace(build_inputs));
-    let result = run(args);
-    CLI_BUILD_INPUTS.with(|current| current.borrow_mut().take());
-    result
-}
-
-fn run(args: &[OsString]) -> Result<(), String> {
-    match args {
-        [mode, root] if mode == "--mermaid-classic-scripts" => {
-            mermaid_classic_scripts::run(Path::new(root))
-        }
-        [mode, root] if mode == "--native-width-hash" => native_width_hash::run(Path::new(root)),
-        [mode, manifest] if mode == "--macho-noso" => {
-            macho_noso::MachoNoso::run(Path::new(manifest))
-        }
-        [root] => print_report(Path::new(root)),
-        _ => Err(CLI_USAGE.into()),
-    }
-}
-
-fn install_profile(bytes: &[u8]) -> Result<(), String> {
-    let value: serde_json::Value =
-        serde_json::from_slice(bytes).map_err(|error| format!("owner-profile-json:{error}"))?;
-    let object = value
-        .as_object()
-        .ok_or_else(|| "owner-profile-object-required".to_string())?;
-    let text = |name: &str| {
-        object
-            .get(name)
-            .and_then(serde_json::Value::as_str)
-            .map(PathBuf::from)
-            .ok_or_else(|| format!("owner-profile-field:{name}"))
-    };
-    let paths = |name: &str| {
-        object
-            .get(name)
-            .and_then(serde_json::Value::as_array)
-            .ok_or_else(|| format!("owner-profile-array:{name}"))?
-            .iter()
-            .map(|value| {
-                let object = value
-                    .as_object()
-                    .ok_or_else(|| format!("owner-profile-path:{name}"))?;
-                let logical = object
-                    .get("logical")
-                    .and_then(serde_json::Value::as_str)
-                    .ok_or_else(|| format!("owner-profile-logical:{name}"))?
-                    .to_string();
-                let path = object
-                    .get("path")
-                    .and_then(serde_json::Value::as_str)
-                    .map(PathBuf::from)
-                    .ok_or_else(|| format!("owner-profile-path:{name}"))?;
-                let sha256 = object
-                    .get("sha256")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_string);
-                Ok(profile::ProfilePath {
-                    logical,
-                    path,
-                    sha256,
-                })
-            })
-            .collect::<Result<Vec<_>, String>>()
-    };
-    let package_name = object
-        .get("packageName")
-        .and_then(serde_json::Value::as_str)
-        .ok_or_else(|| "owner-profile-field:packageName".to_string())?
-        .to_string();
-    let source_layout = match object.get("sourceLayout") {
-        None => profile::SourceLayout::Baseline,
-        Some(layout) if layout.as_str() == Some("split") => profile::SourceLayout::Split,
-        Some(_) => return Err("owner-profile-field:sourceLayout".into()),
-    };
-    profile::install(profile::RustFactsOwnerProfile {
-        package_name,
-        source_layout,
-        manifest_path: text("manifestPath")?,
-        rust_inputs: paths("rustInputs")?,
-        opaque_inputs: paths("opaqueInputs")?,
-        cargo_lock: text("cargoLock")?,
-        workspace_manifest: text("workspaceManifest")?,
-        linter_manifest: text("linterManifest")?,
-    })
-}
-
-fn print_report(root: &Path) -> Result<(), String> {
-    let output = match inspect_root(root) {
-        Ok(value) => value,
-        Err(error) => json!({
-            "schema": "kdr-linter/mathjax-static-facts/v1",
-            "status": "rejected",
-            "errors": [error]
-        }),
-    };
-    println!("{output}");
-    if output["status"] != "verified" {
-        return Err("MathJax static route rejected".into());
-    }
-    Ok(())
-}
-
+#[path = "lib_fact_report.rs"]
+mod fact_report;
+use fact_report::{input_hashes, inspect_facts, static_report};
+#[path = "cli.rs"]
+mod cli;
+pub use cli::RustFactsCli;
 #[cfg(test)]
 #[path = "macho_noso_test_support.rs"]
 mod macho_noso_test_support;

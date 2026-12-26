@@ -21,11 +21,11 @@ VERIFIED_WORKFLOWS = {
     ("katana-render-validation", "runtime-unused"):
         "15a3b265842a427fc8ef4029c2851110be07231fa9b6bcd8237b64dd4ce61ab3",
     ("katana-render-validation", "cargo-capacity-guard"):
-        "9833c65229194c0dc28d69fbaef542c2ca8134c3cec509279d8b48ffdc46a753",
+        "f0ef294d938a33e912d022ec1e76248166f330fad0b7e86caecfcc3d81f04993",
     ("katana-render-validation", "native-coverage"):
-        "e39b4754076b636a203f834d05db9d697b6f33632973715edba05e257550e1ff",
+        "873a83489d034b3245d6a221436c293e5a4618753933a69a78c84cd786cd067e",
     ("katana-render-validation", "rust-facts"):
-        "fe4b2acb49caab22ecb36f1b3768b9bf2ec40ac3a2fca03263d310990f7df0c6",
+        "edc1f656a9122e6c6d54ca9f9b6fe3750be50695a603a1cf4f44e79f40408dd3",
     ("katana-render-validation", "local-macos-evidence"):
         "6da709e140c4654c7e94a3476394577e6775627342e07fdf2998dc761f3e73bb",
     ("katana-render-validation", "native-process-proof"):

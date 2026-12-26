@@ -94,25 +94,46 @@ fn unique_method(
     }
 }
 
+fn matching_functions<'a>(file: &'a syn::File, name: &str) -> Vec<&'a syn::ItemFn> {
+    file.items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Fn(function) if function.sig.ident == name => Some(function),
+            _ => None,
+        })
+        .collect()
+}
+
+pub(super) fn find_free_function<'a>(file: &'a syn::File, name: &str) -> Option<&'a syn::ItemFn> {
+    match matching_functions(file, name).as_slice() {
+        [function] => Some(function),
+        _ => None,
+    }
+}
+
 pub(super) fn free_function<'a>(
     file: &'a syn::File,
     name: &str,
 ) -> Result<&'a syn::ItemFn, String> {
-    let found = file
-        .items
-        .iter()
-        .filter_map(|item| {
-            let syn::Item::Fn(function) = item else {
-                return None;
-            };
-            (function.sig.ident == name).then_some(function)
-        })
-        .collect::<Vec<_>>();
-    match found.as_slice() {
+    match matching_functions(file, name).as_slice() {
         [function] => Ok(function),
         [] => Err(format!("missing-function:{name}")),
         _ => Err(format!("ambiguous-function:{name}")),
     }
+}
+
+pub(super) fn find_local<'a>(
+    block: &'a syn::Block,
+    index: usize,
+    name: &str,
+) -> Option<&'a syn::Expr> {
+    let syn::Stmt::Local(local) = block.stmts.get(index)? else {
+        return None;
+    };
+    if !matches!(&local.pat, syn::Pat::Ident(pattern) if pattern.ident == name) {
+        return None;
+    }
+    local.init.as_ref().map(|init| init.expr.as_ref())
 }
 
 pub(super) fn local<'a>(
@@ -126,11 +147,7 @@ pub(super) fn local<'a>(
     if !matches!(&local.pat, syn::Pat::Ident(pattern) if pattern.ident == name) {
         return Err(format!("route-binding:{name}"));
     }
-    local
-        .init
-        .as_ref()
-        .map(|init| init.expr.as_ref())
-        .ok_or_else(|| format!("route-initializer:{name}"))
+    find_local(block, index, name).ok_or_else(|| format!("route-initializer:{name}"))
 }
 
 pub(super) fn call(expression: &syn::Expr) -> Option<&syn::ExprCall> {

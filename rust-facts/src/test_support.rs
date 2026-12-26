@@ -85,7 +85,7 @@ impl Fixture {
         fs::create_dir_all(root.parent().ok_or("fixture parent")?)?;
         fs::create_dir(&root)?;
         let fixture = Self { root, inspector };
-        super::profile::install_fixture(input_paths)?;
+        super::profile::RustFactsOwnerProfile::install_fixture(input_paths)?;
         for relative in input_paths {
             let source = repository.join(relative);
             let target = fixture.root.join(relative);

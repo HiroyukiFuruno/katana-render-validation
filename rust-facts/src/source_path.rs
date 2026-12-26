@@ -15,7 +15,7 @@ impl SourcePath {
         {
             return Err(format!("unsafe-source-path:{relative}"));
         }
-        let candidate = crate::profile::resolve(root, relative)?;
+        let candidate = crate::profile::RustFactsOwnerProfile::resolve(root, relative)?;
         let path = candidate
             .canonicalize()
             .map_err(|error| format!("missing-source:{relative}:{error}"))?;
@@ -25,7 +25,7 @@ impl SourcePath {
             return Err(format!("unsafe-source-path:{relative}"));
         }
         let bytes = fs::read(&path).map_err(|error| format!("read-source:{relative}:{error}"))?;
-        crate::profile::verify_bytes(relative, &bytes)?;
+        crate::profile::RustFactsOwnerProfile::verify_bytes(relative, &bytes)?;
         Ok(bytes)
     }
 }
