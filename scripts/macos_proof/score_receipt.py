@@ -40,8 +40,8 @@ def additional_fields(payload: dict) -> set[str]:
 
 # workflowファイル外のビルド手順もCIとローカルで同じ構成を確認する。
 SCORE_BLOBS = {
-    ".github/actions/mermaid-score/owners/action.yml": "6dda77c1cd1a0eac51b6880650f3d5c3960cbbfd",
-    ".github/actions/mermaid-score/tools/action.yml": "76a73fb29bf8a8f48006152112b4852e2dde7edf",
+    ".github/actions/mermaid-score/owners/action.yml": "47c786c72ccc098ebe096b5af67c6f4a7c4153f9",
+    ".github/actions/mermaid-score/tools/action.yml": "900cab15133ae27cabae6d135320ce86da14e3d3",
     ".github/actions/mermaid-score/action.yml": "bbb5e0d69019424bcb69796daaeeada51d61dd83",
     "scripts/mermaid/score_full.sh": "29a16b613895bf3199d6b6e9425ddeb48b297c04",
     "scripts/mermaid/select_html_release.py": "e037530a4adf78f6cb12dc88bd664b3f3e358a39",

@@ -1,16 +1,17 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { fileSha256, type parseJsonValue } from "./file-records";
 import {
   canonicalRegularFile,
   digestStringRecord,
   type FileRecord,
+  fileSha256,
+  type parseJsonValue,
   verifyFileRecord,
 } from "./file-records";
 import { type ManagedOwned, managedLifecycleSchema } from "./managed-build-schemas";
 import { parseManagedJson } from "./managed-json";
-import { verifyManagedArtifactRolePins, verifyNativeRawFdClosure } from "./raw-fd";
+import { verifyNativeRawFdClosure } from "./raw-fd";
 
 export function requireBound(ok: boolean, label: string): void {
   if (!ok) throw new Error(`Managed native CLI ${label}`);

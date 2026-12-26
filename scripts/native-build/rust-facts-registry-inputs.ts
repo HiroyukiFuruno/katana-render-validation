@@ -62,7 +62,7 @@ function packageDirectory(
   name: string,
   version: string,
 ): string {
-  const key = name + "-" + version;
+  const key = `${name}-${version}`;
   const selected = packages.filter((pkg) => pkg.name === name);
   const locked = lockedPackages.filter((pkg) => pkg.name === name);
   const [resolved] = selected;
