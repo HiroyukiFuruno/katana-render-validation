@@ -16,7 +16,7 @@ class IdentityTests(unittest.TestCase):
         original = comment()
         for override in [
             {"user": {"login": "unrelated", "type": "User"}},
-            {"user": {"login": "HiroyukiFuruno", "type": "Bot"}},
+            {"user": {"login": "yukiyukiyukihiro", "type": "Bot"}},
             {"author_association": "COLLABORATOR"},
             {"created_at": "1970-01-01T00:00:00Z", "updated_at": "1970-01-01T00:00:00Z"},
             {"body": original["body"].replace('{"base":', '{"pr":101,"base":')},

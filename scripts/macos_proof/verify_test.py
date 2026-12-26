@@ -14,7 +14,7 @@ from workflow_fallback_test import EXPECTED_RUNNER, EXPECTED_TESTS
 
 
 ROOT = Path(__file__).resolve().parents[2]
-REPO = "HiroyukiFuruno/katana-render-validation"
+REPO = "yukiyukiyukihiro/katana-render-validation"
 WORKFLOW = ".github/workflows/runtime-module-syntax.yml"
 HEAD, BASE, CHECK = "1" * 40, "2" * 40, "3" * 40
 REQUEST = Request(REPO, "pull_request", HEAD, BASE, 10, WORKFLOW, CHECK)
@@ -137,7 +137,7 @@ class Verification(unittest.TestCase):
 
     def test_registered_native_commands_are_different(self):
         def command_map(name):
-            return dict(plan_for(f"HiroyukiFuruno/{name}", f".github/workflows/{NATIVE[name]}.yml").commands)
+            return dict(plan_for(f"yukiyukiyukihiro/{name}", f".github/workflows/{NATIVE[name]}.yml").commands)
         self.assertIn("--workspace", command_map("katana-svg-engine")["test"])
         self.assertIn("svg-format-test", command_map("katana-svg-engine"))
         self.assertNotIn("--all-features", command_map("katana-render-drawio")["test"])

@@ -8,7 +8,7 @@ PR の base が先行した場合は最新版を取り込み、影響のある�
 
 ```sh
 rtk proxy python3 -B scripts/macos_proof/collect.py \
-  --repo HiroyukiFuruno/katana-render-validation \
+  --repo yukiyukiyukihiro/katana-render-validation \
   --pr "$PR" --workflow .github/workflows/native-process-proof.yml
 ```
 
@@ -17,6 +17,30 @@ rtk proxy python3 -B scripts/macos_proof/collect.py \
 - 利用側では、その workflow が参照する共通基盤と同じコミットの `collect.py` を使い、利用側のルートで実行する。
 - `tmp/macos-evidence/owner-*` に各コマンドと終了コード、所要時間、標準出力、標準エラーを記録する。検査に失敗した場合も原因を確認できる。
 - 検査を追加または変更するときは、対象の全工程を照合してからコマンド一覧と手順のダイジェストを一緒に更新する。共通 action の参照は利用側の40桁のコミット ID を照合対象に含める。
+
+## リポジトリ単位の実行
+
+対象のリポジトリで PR の HEAD をチェックアウトし、変更が残っていないことを確認する。
+`VALIDATION` にはそのリポジトリが固定する共有基盤のディレクトリを指定する。
+共有基盤自身の場合は現在のディレクトリを指定する。
+例では Mermaid の登録内容を確認した後に、Draft の全対象を順番に実行する。
+
+```sh
+rtk proxy python3 -B "$VALIDATION/scripts/macos_proof/collect_all.py" --repo yukiyukiyukihiro/katana-render-mermaid --check
+rtk proxy python3 -B "$VALIDATION/scripts/macos_proof/collect_all.py" --repo yukiyukiyukihiro/katana-render-mermaid --pr "$PR" --publish
+```
+
+`--check` は手元の登録状況の確認に限る。検査結果を作成・投稿しない。
+`--publish` を外すと手元で検査と記録だけを行う。
+共有基盤の全件実行では `--baseline /path/to/katana-render-runtime` を付ける。
+Python 3.13 と 3.15 の各系列を利用できる状態で実行する。
+各 workflow の使用ツールは実行前後に測定する。
+KRR 本体は同じ入口で `--repo yukiyukiyukihiro/katana-render-runtime` を指定する。
+KRR 固有の範囲と証跡形式を維持するため、既存の `scripts/release/local_macos_evidence.py` に処理を渡す。
+KRR の `--check` では既存の入口と workflow の存在のみを確認する。
+
+各リポジトリで投稿を終えてから Ready にする。既にマージされた変更の結果をさかのぼって提出しない。
+検査失敗時は失敗した工程を確認する。照合できない場合の通常 CI と、公開済みの配布物を検査する工程は維持する。
 
 ## GitHub 側での確認
 

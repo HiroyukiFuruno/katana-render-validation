@@ -24,7 +24,7 @@ from verify import reusable
 HEAD = "a" * 40
 TREE = "b" * 40
 BASE = "c" * 40
-SCOPE = dict(repo="HiroyukiFuruno/katana-render-drawio", workflow=".github/workflows/drawio.yml",
+SCOPE = dict(repo="yukiyukiyukihiro/katana-render-drawio", workflow=".github/workflows/drawio.yml",
              head=HEAD, tree=TREE, base=BASE)
 
 

@@ -10,6 +10,7 @@ import sys
 import time
 
 import drawio_projection
+import owner_identity
 from github_api import Repository, Request
 from plan import check_workflow, plan_for
 from receipt import matching_receipt
@@ -30,7 +31,7 @@ def event_request(env: dict[str, str], event: dict) -> Request:
         return Request(repo, name, pr["head"]["sha"], pr["base"]["sha"], event["number"],
                        workflow, env["GITHUB_SHA"])
     if name == "push":
-        branch = "master" if repo == "HiroyukiFuruno/katana-render-runtime" else "main"
+        branch = owner_identity.default_branch(repo)
         if (event["ref"] != "refs/heads/" + branch or env["GITHUB_REF"] != event["ref"]
                 or event["after"] != env["GITHUB_SHA"] or env["GITHUB_REF_PROTECTED"] != "true"
                 or event["forced"] is not False or event["deleted"] is not False):

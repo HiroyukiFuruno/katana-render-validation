@@ -8,11 +8,12 @@ import re
 import subprocess
 from typing import Iterator
 
+import owner_identity
 from facts_workspace import facts_workspace
 
 
 LEGACY_BASE = "9958b7ac340bbadd642dbbb58d51866d354e2099"
-SVG_SOURCE = "https://github.com/HiroyukiFuruno/katana-svg-engine.git"
+SVG_SOURCE = f"https://github.com/{owner_identity.PREFIX}katana-svg-engine.git"
 SVG_COMMIT = "ab6002d8b2a7b3a93eb7a8ea2f1693bd9863cf15"
 
 
