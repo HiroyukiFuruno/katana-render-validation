@@ -5,8 +5,9 @@ from __future__ import annotations
 import re
 
 
+import owner_identity
+
 _SHA = re.compile(r"[0-9a-f]{40}\Z")
-_OWNER = "HiroyukiFuruno/"
 
 
 def _text(value: object, label: str) -> str:
@@ -36,18 +37,14 @@ def _object(value: object, label: str) -> dict[str, object]:
 
 def _repo(value: object, label: str) -> str:
     value = _text(value, label)
-    if not value.startswith(_OWNER) or value.count("/") != 1:
-        raise ValueError(f"{label} must be a HiroyukiFuruno repository")
+    if not value.startswith(owner_identity.PREFIX) or value.count("/") != 1:
+        raise ValueError(f"{label} must be a repository of {owner_identity.LOGIN}")
     return value
 
 
 def _repository(row: dict[str, object], label: str) -> str:
     nested = _object(row.get("repo"), f"{label} object")
     return _repo(nested.get("full_name"), label)
-
-
-def _branch(repo: str) -> str:
-    return "master" if repo == "HiroyukiFuruno/katana-render-runtime" else "main"
 
 
 def _check_pr(repo: str, number: int, pr: dict[str, object]) -> tuple[str, str, str]:
@@ -57,7 +54,7 @@ def _check_pr(repo: str, number: int, pr: dict[str, object]) -> tuple[str, str, 
     head = _object(pr.get("head"), "PR head")
     if _repository(base, "PR base repository") != repo or _repository(head, "PR head repository") != repo:
         raise ValueError("PR repository differs")
-    if _text(base.get("ref"), "PR base branch") != _branch(repo):
+    if _text(base.get("ref"), "PR base branch") != owner_identity.default_branch(repo):
         raise ValueError("PR base branch differs")
     base_sha = _sha(base.get("sha"), "PR base SHA")
     head_sha = _sha(head.get("sha"), "PR head SHA")

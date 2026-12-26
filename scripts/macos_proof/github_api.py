@@ -9,6 +9,7 @@ import re
 import subprocess
 from dataclasses import dataclass
 
+import owner_identity
 from binding import make_binding
 from consumer_workflow import verify_consumer
 from score_receipt import check_steps, scoring
@@ -25,7 +26,7 @@ class Request:
     checkout: str = ""
 
     def __post_init__(self) -> None:
-        if not re.fullmatch(r"HiroyukiFuruno/katana-[a-z-]+", self.repo):
+        if not owner_identity.REPOSITORY.fullmatch(self.repo):
             raise ValueError("unknown owner")
         if not re.fullmatch(r"\.github/workflows/[a-z0-9-]+\.yml", self.workflow):
             raise ValueError("invalid workflow")
@@ -43,7 +44,7 @@ class Request:
 
 class Repository:
     def __init__(self, name: str) -> None:
-        if not re.fullmatch("HiroyukiFuruno/katana-[a-z-]+", name):
+        if not owner_identity.REPOSITORY.fullmatch(name):
             raise ValueError("untrusted repository")
         self.name = name
 
@@ -97,7 +98,7 @@ class Repository:
         if len(content) != descriptor["size"] or not content:
             raise ValueError("incomplete workflow")
         scope.update(workflow=request.workflow, workflow_sha256=hashlib.sha256(content).hexdigest())
-        if self.name != "HiroyukiFuruno/katana-render-validation":
+        if self.name != owner_identity.PREFIX + "katana-render-validation":
             verify_consumer(scope, content)
             if scoring(scope):
                 check_steps(self, scope)

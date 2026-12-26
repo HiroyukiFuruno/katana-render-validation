@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import datetime, timezone
+import owner_identity
 from score_receipt import additional_fields
 
 MARKER = "<!-- katana-macos-proof:v1 -->"
@@ -12,7 +13,6 @@ DAY = 24 * 60 * 60
 SHA40 = re.compile(r"^[0-9a-f]{40}$")
 SHA64 = re.compile(r"^[0-9a-f]{64}$")
 OS_VERSION = re.compile(r"^macOS (?:26|27)(?:\.\d+)*$")
-
 EXPECTED_KEYS = {
     "repo", "pr", "base", "head", "tree", "workflow",
     "workflow_sha256", "plan_sha256", "commands",
@@ -134,7 +134,7 @@ def _time(value: object) -> int:
 
 def _comment_payload(comment: dict[str, object], expected: dict[str, object]) -> dict[str, object]:
     user = comment.get("user")
-    if not isinstance(user, dict) or user.get("login") != "HiroyukiFuruno" or user.get("type") != "User":
+    if not isinstance(user, dict) or user.get("login") != owner_identity.LOGIN or user.get("type") != "User":
         raise ValueError("comment author is not the owner")
     if comment.get("author_association") != "OWNER":
         raise ValueError("comment author association is not OWNER")

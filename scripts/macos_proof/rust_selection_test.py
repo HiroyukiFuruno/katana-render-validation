@@ -10,7 +10,7 @@ from tool_identity import rust_environment
 
 
 def tools_for(repo, workflow):
-    return plan_for("HiroyukiFuruno/katana-" + repo,
+    return plan_for("yukiyukiyukihiro/katana-" + repo,
                     ".github/workflows/" + workflow + ".yml", base="a" * 40)
 
 
@@ -41,7 +41,7 @@ class RustSelectionTests(unittest.TestCase):
             ("render-drawio", "drawio", True),
             ("render-mermaid", "mermaid-full-scoring", True),
         ):
-            scope = {"repo": f"HiroyukiFuruno/katana-{repo}", "workflow": f".github/workflows/{stem}.yml"}
+            scope = {"repo": f"yukiyukiyukihiro/katana-{repo}", "workflow": f".github/workflows/{stem}.yml"}
             plan = tools_for(repo, stem)
             original = {"PATH": "bin"}
             with self.subTest(stem=stem):

@@ -11,7 +11,7 @@ from test_counts import check_test_counts
 class FactsPlanTests(unittest.TestCase):
     def test_rust_facts_proof_is_separate_from_native_tests(self):
         for repo, path in FACTS.items():
-            full = "HiroyukiFuruno/" + repo
+            full = "yukiyukiyukihiro/" + repo
             native = plan_for(full, f".github/workflows/{NATIVE[repo]}.yml")
             facts = plan_for(full, path)
             self.assertNotEqual(native.expected({})["plan_sha256"], facts.expected({})["plan_sha256"])
@@ -24,13 +24,13 @@ class FactsPlanTests(unittest.TestCase):
     def test_reviewed_recipes_match_mac_steps(self):
         math = "katana-render-mathjax"
         mermaid = "katana-render-mermaid"
-        plan = plan_for("HiroyukiFuruno/" + math, FACTS[math])
+        plan = plan_for("yukiyukiyukihiro/" + math, FACTS[math])
         self.assertEqual([cmd for _, cmd in plan.commands[1:]], [
             ("just", "mathjax-import-pin-preflight"),
             ("just", "rust-facts-host-prebuild"),
             ("just", "mathjax-owned-evidence-check"),
         ])
-        plan = plan_for("HiroyukiFuruno/" + mermaid, FACTS[mermaid])
+        plan = plan_for("yukiyukiyukihiro/" + mermaid, FACTS[mermaid])
         self.assertEqual(dict(plan.tools)["python3"], "3.15.3")
         self.assertEqual([cmd[-1] for _, cmd in plan.commands[1:]], [
             "./scripts/mermaid/native-cli-process_test.ts", "native_cli_build_bindings_test.py",
