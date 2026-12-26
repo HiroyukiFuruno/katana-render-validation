@@ -69,7 +69,7 @@ class PublicationCommandTest(PublicationTestSupport):
             "packages": packages,
         }), encoding="utf-8")
         self.owner.write_text(json.dumps({
-            "HiroyukiFuruno/katana-render-drawio": {
+            "yukiyukiyukihiro/katana-render-drawio": {
                 "packages": ["katana-render-drawio-assets", "katana-render-drawio"],
                 "manifests": ["assets-crate/Cargo.toml", "Cargo.toml"],
                 "checks": ["required-ci"],

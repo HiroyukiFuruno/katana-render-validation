@@ -52,7 +52,7 @@ class PublicationTestSupport(unittest.TestCase):
             "CARGO_LOG": str(self.log),
             "CARGO_METADATA": str(self.root / "metadata.json"),
             "CARGO_PUBLISHED": str(self.published),
-            "GITHUB_REPOSITORY": "HiroyukiFuruno/katana-render-drawio",
+            "GITHUB_REPOSITORY": "yukiyukiyukihiro/katana-render-drawio",
             "GITHUB_WORKSPACE": str(self.workspace),
             "GITHUB_SHA": "a" * 40,
             "PUBLISH_VISIBILITY_DELAY_SECONDS": "0",
@@ -62,7 +62,7 @@ class PublicationTestSupport(unittest.TestCase):
         self.temp.cleanup()
 
     def write_renderer_workspace(self) -> None:
-        self.env["GITHUB_REPOSITORY"] = "HiroyukiFuruno/katana-svg-engine"
+        self.env["GITHUB_REPOSITORY"] = "yukiyukiyukihiro/katana-svg-engine"
         self.owner.write_bytes(Path(__file__).with_name("release-owners.json").read_bytes())
         bridge = self.workspace / "crates" / "katana-diagram-bridge"
         bridge.mkdir(parents=True)
@@ -110,7 +110,7 @@ class PublicationTestSupport(unittest.TestCase):
             "packages": [package],
         }), encoding="utf-8")
         self.owner.write_text(json.dumps({
-            "HiroyukiFuruno/katana-render-drawio": {
+            "yukiyukiyukihiro/katana-render-drawio": {
                 "packages": ["drawio-assets"],
                 "checks": ["required-ci"],
                 "manifests": ["crates/drawio-assets/Cargo.toml"],
