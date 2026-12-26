@@ -25,7 +25,7 @@ fn linter_inherits_object(linter: &toml::Value) -> bool {
 
 impl ParserPin {
     pub(crate) fn read() -> Result<Value, String> {
-        let build = crate::build_inputs()?;
+        let build = crate::BuildInputs::current()?;
         let workspace = Self::parse_manifest(&build.workspace_manifest, "workspace")?;
         let linter = Self::parse_manifest(&build.linter_manifest, "linter")?;
         let lock = Self::parse_manifest(&build.cargo_lock, "lock")?;

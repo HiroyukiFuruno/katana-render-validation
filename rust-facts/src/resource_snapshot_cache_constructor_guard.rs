@@ -80,9 +80,9 @@ fn valid_weigher(expression: &Expr) -> bool {
         return false;
     }
     let body = match ungroup(&closure.body) {
-        Expr::Block(block) if block.block.stmts.len() == 1 => match tail(&block.block) {
-            Ok(value) => value,
-            Err(_) => return false,
+        Expr::Block(block) => match block.block.stmts.as_slice() {
+            [syn::Stmt::Expr(value, None)] => value,
+            _ => return false,
         },
         value => value,
     };

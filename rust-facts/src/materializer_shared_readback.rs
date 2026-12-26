@@ -107,7 +107,7 @@ fn signature(sig: &syn::Signature) -> bool {
         || !plain_binding(&callback.pat, "matches")
         || !matches!(path.ty.as_ref(), Type::Reference(value) if value.mutability.is_none()
             && value.lifetime.is_none() && matches!(value.elem.as_ref(), Type::Path(path)
-                if path.path.is_ident("Path") || (super::super::profile::active().is_ok_and(|profile|
+                if path.path.is_ident("Path") || (super::super::profile::RustFactsOwnerProfile::active().is_ok_and(|profile|
                     profile.source_layout == super::super::profile::SourceLayout::Split
                         && profile.package_name == "katana-mathjax-rust-facts")
                     && path_name(&path.path) == "std::path::Path")))
@@ -142,7 +142,7 @@ fn callback_signature(value: &Type) -> bool {
 }
 
 fn split_qualified_path_binding(file: &syn::File) -> bool {
-    super::super::profile::active().is_ok_and(|profile| {
+    super::super::profile::RustFactsOwnerProfile::active().is_ok_and(|profile| {
         profile.source_layout == super::super::profile::SourceLayout::Split
             && profile.package_name == "katana-mathjax-rust-facts"
             && file.items.iter().all(|item| !matches!(item, Item::Use(_)))
@@ -189,18 +189,9 @@ pub(super) fn conflicting_binding(file: &syn::File, helper: bool) -> bool {
     }) || (helper && file.items.iter().filter(|item| matches!(item, Item::Struct(value) if value.ident == "RuntimeAsset")).count() != 1)
 }
 
-fn test_asset_index(item: &syn::ItemMacro) -> bool {
-    item.ident.is_none()
-        && item.mac.path.is_ident("include")
-        && item.attrs.len() == 1
-        && item.attrs[0].path().is_ident("cfg")
-        && item.attrs[0]
-            .parse_args::<syn::Path>()
-            .is_ok_and(|path| path.is_ident("test"))
-        && syn::parse2::<syn::LitStr>(item.mac.tokens.clone())
-            .is_ok_and(|path| path.value() == "generated/zenuml-runtime-assets-index.rs")
-}
-
+#[path = "materializer_shared_readback_asset.rs"]
+mod asset_helpers;
+use asset_helpers::test_asset_index;
 #[cfg(test)]
 #[path = "materializer_shared_readback_ast_tests.rs"]
 mod ast_tests;

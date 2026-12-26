@@ -12,6 +12,8 @@ const RESULT_BINDING_INDEX: usize = 4;
 const RENDER_ENTRY_STATEMENTS: usize = 3;
 const OUTPUT_FACTORY_ARGUMENTS: usize = 3;
 const SPLIT_OUTPUT_FACTORY_ARGUMENTS: usize = 5;
+const SPLIT_VERSION_ARGUMENT_INDEX: usize = 3;
+const SPLIT_CHECKSUM_ARGUMENT_INDEX: usize = 4;
 
 pub(super) fn inspect(source: &Source, split: bool) -> Result<(), String> {
     inspect_entry(source, split)?;
@@ -81,7 +83,11 @@ fn inspect_entry_output_for_layout(expression: &Expr, split: bool) -> Result<(),
         || !ident(&factory.args[1], "result")
         || !matches!(&factory.args[2], Expr::Call(value)
             if ident(&value.func, descriptor) && value.args.is_empty())
-        || (split && !split_output_inputs(&factory.args[3], &factory.args[4]))
+        || (split
+            && !split_output_inputs(
+                &factory.args[SPLIT_VERSION_ARGUMENT_INDEX],
+                &factory.args[SPLIT_CHECKSUM_ARGUMENT_INDEX],
+            ))
     {
         return Err(format!("{ERROR}:entry"));
     }
@@ -183,27 +189,6 @@ fn inspect_read_error(arm: &syn::Arm) -> Result<(), String> {
     Ok(())
 }
 
-fn inspect_reader(source: &Source) -> Result<(), String> {
-    let read = method(&source.ast, "MermaidRenderer", "read_resource")?;
-    if read.block.stmts.len() != 1 {
-        return Err(format!("{ERROR}:reader"));
-    }
-    let Expr::MethodCall(mapped) = super::tail(&read.block)? else {
-        return Err(format!("{ERROR}:reader"));
-    };
-    let Some(load) = call(&mapped.receiver) else {
-        return Err(format!("{ERROR}:reader"));
-    };
-    if mapped.method != "map_err"
-        || mapped.args.len() != 1
-        || !ident(&load.func, "runtime_resource_loader::load")
-        || load.args.len() != 2
-        || !ident(&load.args[0], "self.runtime_path")
-        || !matches!(&load.args[1], Expr::MethodCall(value)
-            if value.method == "then_some" && ident(&value.receiver, "self.bundled")
-                && value.args.len() == 1 && ident(&value.args[0], "BundledResource::Mermaid"))
-    {
-        return Err(format!("{ERROR}:reader"));
-    }
-    Ok(())
-}
+#[path = "mermaid_classic_resource_reader.rs"]
+mod resource_reader;
+pub(super) use resource_reader::inspect_reader;

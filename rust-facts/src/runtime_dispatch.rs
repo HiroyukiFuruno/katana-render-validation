@@ -17,7 +17,7 @@ pub(super) fn inspect_runtime_resolver(
     sources: &BTreeMap<&str, Source>,
     facts: &mut Vec<Value>,
 ) -> Result<(), String> {
-    let profile = super::profile::active()?;
+    let profile = super::profile::RustFactsOwnerProfile::active()?;
     if profile.source_layout == super::profile::SourceLayout::Split
         && profile.package_name == "katana-mathjax-rust-facts"
     {
@@ -139,33 +139,13 @@ fn require_dispatch_plantuml(arm: &syn::Arm) -> Result<(), String> {
     {
         return Err("runtime-path-resolver:arm:DiagramKind::PlantUml".into());
     }
-    let map_or_else = plantuml_map_or_else(arm)?;
+    let map_or_else = plantuml_helpers::plantuml_map_or_else(arm)?;
     let arguments = map_or_else.args.iter().collect::<Vec<_>>();
     let [default, cached] = arguments.as_slice() else {
         return Err("runtime-path-resolver:plantuml-arm".into());
     };
     require_plantuml_default(default)?;
     require_plantuml_cached(cached)
-}
-
-fn plantuml_map_or_else(arm: &syn::Arm) -> Result<&syn::ExprMethodCall, String> {
-    let Some(ok) = call(&arm.body) else {
-        return Err("runtime-path-resolver:plantuml-arm".into());
-    };
-    if super::source::path_name_from_expr(&ok.func) != "Ok" || ok.args.len() != 1 {
-        return Err("runtime-path-resolver:plantuml-arm".into());
-    }
-    let syn::Expr::MethodCall(map_or_else) = ok
-        .args
-        .first()
-        .ok_or("runtime-path-resolver:plantuml-arm")?
-    else {
-        return Err("runtime-path-resolver:plantuml-arm".into());
-    };
-    if map_or_else.method != "map_or_else" || !ident(&map_or_else.receiver, "plantuml_cache_dir") {
-        return Err("runtime-path-resolver:plantuml-map-or-else".into());
-    }
-    Ok(map_or_else)
 }
 
 fn require_plantuml_default(default: &syn::Expr) -> Result<(), String> {
@@ -184,7 +164,7 @@ fn require_plantuml_cached(cached: &syn::Expr) -> Result<(), String> {
     {
         return Err("runtime-path-resolver:plantuml-closure".into());
     }
-    let cache_path = plantuml_cache_call(&closure.body)?;
+    let cache_path = plantuml_helpers::plantuml_cache_call(&closure.body)?;
     if super::source::path_name_from_expr(&cache_path.func)
         != "PlantUmlRendererOps::default_jar_path_for_cache_dir"
         || cache_path.args.len() != 1
@@ -195,18 +175,8 @@ fn require_plantuml_cached(cached: &syn::Expr) -> Result<(), String> {
     Ok(())
 }
 
-fn plantuml_cache_call(expression: &syn::Expr) -> Result<&syn::ExprCall, String> {
-    let expression = match expression {
-        syn::Expr::Block(block) if block.block.stmts.len() == 1 => {
-            match block.block.stmts.first() {
-                Some(syn::Stmt::Expr(expression, _)) => expression,
-                _ => return Err("runtime-path-resolver:plantuml-cache".into()),
-            }
-        }
-        expression => expression,
-    };
-    call(expression).ok_or_else(|| "runtime-path-resolver:plantuml-cache".into())
-}
+#[path = "runtime_dispatch_plantuml.rs"]
+mod plantuml_helpers;
 
 #[cfg(test)]
 #[path = "runtime_dispatch_private_ast_tests.rs"]

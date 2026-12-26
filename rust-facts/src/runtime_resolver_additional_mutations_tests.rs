@@ -12,7 +12,7 @@ const SELECTED_DISPATCH: &str = concat!(
     "                })),\n        }",
 );
 
-pub(super) const CASES: &[(&str, &str, &str)] = &[
+pub(in super::super) const CASES: &[(&str, &str, &str)] = &[
     (
         SELECTED_DISPATCH,
         "other",

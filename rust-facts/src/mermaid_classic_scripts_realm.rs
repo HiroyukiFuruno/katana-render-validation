@@ -12,6 +12,11 @@ const REALM_CONTEXT_STATEMENT_INDEX: usize = 3;
 const REALM_CONTEXT_SCOPE_STATEMENT_INDEX: usize = 4;
 const REALM_TC_SCOPE_MACRO_INDEX: usize = 5;
 const REALM_FONT_INSTALL_STATEMENT_INDEX: usize = 6;
+const SHARED_CONTEXT_STATEMENTS: usize = 5;
+const RUNTIME_CONTEXT_STATEMENTS: usize = 8;
+const LOOP_BODY_OFFSET: usize = 3;
+
+pub(crate) struct RealmInspector;
 
 pub(super) fn inspect_realm(source: &Source, facts: &mut Vec<Value>) -> Result<(), String> {
     let render = method(&source.ast, "DiagramV8Runtime", "render")?;
@@ -41,7 +46,7 @@ pub(super) fn inspect_split_realm(
     bridge_path: &str,
     facts: &mut Vec<Value>,
 ) -> Result<(), String> {
-    let render = require_split_realm(bridge, runtime, execution)?;
+    let render = RealmInspector::require_split_realm(bridge, runtime, execution)?;
     record_fact(
         facts,
         "mermaid-classic-shared-realm-loop",
@@ -51,12 +56,22 @@ pub(super) fn inspect_split_realm(
     Ok(())
 }
 
-pub(crate) fn require_split_realm<'a>(
-    bridge: &'a Source,
-    runtime: &Source,
-    execution: &Source,
-) -> Result<&'a syn::ImplItemFn, String> {
-    let render = method(&bridge.ast, "DiagramV8Runtime", "render")?;
+impl RealmInspector {
+    pub(crate) fn require_split_realm<'a>(
+        bridge: &'a Source,
+        runtime: &Source,
+        execution: &Source,
+    ) -> Result<&'a syn::ImplItemFn, String> {
+        let render = method(&bridge.ast, "DiagramV8Runtime", "render")?;
+        validate_bridge_render(render)?;
+        validate_runtime_context(runtime)?;
+        inspect_constructor(execution, "borrowed", "Cow::Borrowed")?;
+        inspect_constructor(execution, "owned", "Cow::Owned")?;
+        Ok(render)
+    }
+}
+
+fn validate_bridge_render(render: &syn::ImplItemFn) -> Result<(), String> {
     scripts::parameters(&render.sig, &["scripts"])?;
     let [Stmt::Expr(render_in_context, None)] = render.block.stmts.as_slice() else {
         return Err("mermaid-classic-realm:shared-context-call".into());
@@ -74,15 +89,17 @@ pub(crate) fn require_split_realm<'a>(
         || closure.inputs.len() != 1
         || !matches!(closure.inputs.first(), Some(syn::Pat::Ident(binding))
             if binding.ident == "scope" && binding.subpat.is_none() && binding.mutability.is_none())
-        || closure_body.block.stmts.len() != 5
+        || closure_body.block.stmts.len() != SHARED_CONTEXT_STATEMENTS
     {
         return Err("mermaid-classic-realm:shared-context-closure".into());
     }
-    render_scripts(&closure_body.block, 0, "JsRuntime::evaluate")?;
+    render_scripts(&closure_body.block, 0, "JsRuntime::evaluate")
+}
 
+fn validate_runtime_context(runtime: &Source) -> Result<(), String> {
     let context = method(&runtime.ast, "JsRuntime", "with_context")?;
     let block = &context.block;
-    if block.stmts.len() != 8
+    if block.stmts.len() != RUNTIME_CONTEXT_STATEMENTS
         || !matches!(block.stmts.get(1), Some(Stmt::Item(syn::Item::Use(item)))
             if matches!(&item.tree, syn::UseTree::Rename(alias)
                 if alias.ident == "private_v8" && alias.rename == "v8"))
@@ -92,7 +109,6 @@ pub(crate) fn require_split_realm<'a>(
     initialize(block, "Self::initialize", 1)?;
     context_scope(block, 1)?;
     require_direct_call(tail(block)?, "execute", &["scope"], REALM)?;
-
     let evaluate = method(&runtime.ast, "JsRuntime", "evaluate")?;
     let [Stmt::Expr(delegate, None)] = evaluate.block.stmts.as_slice() else {
         return Err("mermaid-classic-realm:shared-evaluate".into());
@@ -102,10 +118,7 @@ pub(crate) fn require_split_realm<'a>(
         "script_execution::evaluate",
         &["scope", "script"],
         REALM,
-    )?;
-    inspect_constructor(execution, "borrowed", "Cow::Borrowed")?;
-    inspect_constructor(execution, "owned", "Cow::Owned")?;
-    Ok(render)
+    )
 }
 
 fn initialize(block: &syn::Block, callee: &str, offset: usize) -> Result<(), String> {
@@ -173,68 +186,13 @@ fn render_scripts(block: &syn::Block, first: usize, evaluate: &str) -> Result<()
         &[],
         REALM,
     )?;
-    inspect_loop(block.stmts.get(first + 3), evaluate)?;
+    inspect_loop(block.stmts.get(first + LOOP_BODY_OFFSET), evaluate)?;
     require_direct_call(tail(block)?, "Ok", &["rendered"], REALM)
 }
 
-fn default_allocation(expression: &Expr, callee: &str, prefix: &[&str]) -> Result<(), String> {
-    let call = call(expression).ok_or("mermaid-classic-realm:allocation")?;
-    if !ident(&call.func, callee)
-        || call.args.len() != prefix.len() + 1
-        || !call
-            .args
-            .iter()
-            .zip(prefix)
-            .all(|(arg, name)| ident(arg, name))
-    {
-        return Err("mermaid-classic-realm:allocation".into());
-    }
-    require_direct_call(
-        call.args.last().ok_or("mermaid-classic-realm:allocation")?,
-        "Default::default",
-        &[],
-        REALM,
-    )
-}
-
-fn inspect_loop(statement: Option<&Stmt>, evaluate: &str) -> Result<(), String> {
-    let Some(Stmt::Expr(Expr::ForLoop(loop_), None)) = statement else {
-        return Err("mermaid-classic-realm:loop".into());
-    };
-    if loop_.label.is_some()
-        || !ident(&loop_.expr, "scripts")
-        || !matches!(loop_.pat.as_ref(), syn::Pat::Ident(binding) if binding.ident == "script" && binding.subpat.is_none())
-        || loop_.body.stmts.len() != 1
-    {
-        return Err("mermaid-classic-realm:loop".into());
-    }
-    let Some(Stmt::Expr(Expr::Assign(assignment), Some(_))) = loop_.body.stmts.first() else {
-        return Err("mermaid-classic-realm:evaluate".into());
-    };
-    if !ident(&assignment.left, "rendered") {
-        return Err("mermaid-classic-realm:evaluate".into());
-    }
-    require_direct_call(&assignment.right, evaluate, &["scope", "script"], REALM)
-}
-
-fn inspect_constructor(source: &Source, name: &str, cow: &str) -> Result<(), String> {
-    let constructor = method(&source.ast, "DiagramRuntimeScript", name)?;
-    scripts::parameters(&constructor.sig, &["name", "code"])?;
-    let [Stmt::Expr(Expr::Struct(value), None)] = constructor.block.stmts.as_slice() else {
-        return Err("mermaid-classic-realm:constructor".into());
-    };
-    if !value.path.is_ident("Self") || value.rest.is_some() || value.fields.len() != 2 {
-        return Err("mermaid-classic-realm:constructor".into());
-    }
-    for (field, expected) in value.fields.iter().zip(["name", "code"]) {
-        match (&field.member, expected) {
-            (syn::Member::Named(member), "name")
-                if member == "name" && ident(&field.expr, "name") => {}
-            (syn::Member::Named(member), "code") if member == "code" => {
-                require_direct_call(&field.expr, cow, &["code"], REALM)?
-            }
-            _ => return Err("mermaid-classic-realm:constructor".into()),
-        }
-    }
-    Ok(())
-}
+#[path = "mermaid_classic_scripts_realm_helpers.rs"]
+mod realm_helpers;
+pub(super) use realm_helpers::{default_allocation, inspect_loop};
+#[path = "mermaid_classic_scripts_constructor.rs"]
+mod constructor;
+pub(super) use constructor::inspect_constructor;
